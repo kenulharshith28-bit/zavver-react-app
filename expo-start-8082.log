@@ -1,0 +1,11 @@
+env: load .env.local
+env: export EXPO_PUBLIC_SUPABASE_ANON_KEY EXPO_PUBLIC_SUPABASE_URL
+Starting project at C:\Gencey Global Compnay\Zavver Application\Zavver-Application\zavver-mobile-native
+React Compiler enabled
+Starting Metro Bundler
+
+Waiting on http://localhost:8082
+
+Logs for your project will appear below.
+iOS Bundled 3808ms node_modules\expo-router\entry.js (1769 modules)
+ WARN  SafeAreaView has been deprecated and will be removed in a future release. Please use 'react-native-safe-area-context' instead. See https://github.com/AppAndFlow/react-native-safe-area-context

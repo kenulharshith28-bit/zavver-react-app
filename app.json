@@ -8,7 +8,12 @@
     "scheme": "zavvermobilenative",
     "userInterfaceStyle": "automatic",
     "ios": {
-      "icon": "./assets/expo.icon"
+      "icon": "./assets/images/app-icon.png",
+      "bundleIdentifier": "com.expoharshith.zavvermobilenative",
+      "infoPlist": {
+        "ITSAppUsesNonExemptEncryption": false,
+        "NSLocationWhenInUseUsageDescription": "Zavvers uses your precise location to verify that you are at the assigned work site before starting a job."
+      }
     },
     "android": {
       "adaptiveIcon": {
@@ -26,6 +31,12 @@
     "plugins": [
       "expo-router",
       [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "Zavvers uses your precise location to verify that you are at the assigned work site before starting a job."
+        }
+      ],
+      [
         "expo-splash-screen",
         {
           "backgroundColor": "#208AEF",
@@ -35,8 +46,13 @@
       ]
     ],
     "experiments": {
-      "typedRoutes": true,
       "reactCompiler": true
+    },
+    "extra": {
+      "router": {},
+      "eas": {
+        "projectId": "2cc98789-f724-4e22-9f08-baca4767e338"
+      }
     }
   }
 }
