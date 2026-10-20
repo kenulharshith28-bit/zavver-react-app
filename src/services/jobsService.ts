@@ -261,7 +261,7 @@ async function getProjectAssignments(
 
 export async function getJobsForUser(
   username: string,
-  date?: string,
+  _date?: string,
 ): Promise<JobsPageData> {
   const staff =
     await getCurrentStaff(
@@ -344,7 +344,7 @@ export async function getJobsForUser(
      PROJECT OCCURRENCES
   ======================================================= */
 
-  let occurrenceQuery = supabase
+  const occurrenceQuery = supabase
     .from(
       "project_occurrences",
     )
@@ -359,13 +359,6 @@ export async function getJobsForUser(
       "project_id",
       projectIds,
     );
-
-  if (date) {
-    occurrenceQuery = occurrenceQuery.eq(
-      "occurrence_date",
-      date,
-    );
-  }
 
   const {
     data: occurrences,
@@ -443,7 +436,7 @@ export async function getJobsForUser(
     (
       occurrences ?? []
     ).map(
-      (occurrence) => {
+      (occurrence): DatabaseJob => {
         const project =
           projects?.find(
             (item) =>
@@ -539,10 +532,9 @@ export async function getJobsForUser(
           matchingReviews.some(
             (review) =>
               review.status ===
-              "Complete" &&
-              Boolean(
-                review.sign_out_time,
-              ),
+                "Complete" ||
+              review.status ===
+                "Completed",
           );
 
 
@@ -573,10 +565,9 @@ export async function getJobsForUser(
           matchingReviews.find(
             (review) =>
               review.status ===
-                "Complete" &&
-              Boolean(
-                review.sign_out_time,
-              ),
+                "Complete" ||
+              review.status ===
+                "Completed",
           ) ??
           matchingReviews.find(
             (review) =>
@@ -645,6 +636,10 @@ export async function getJobsForUser(
           isProjectSupervisor,
         };
       },
+    ).filter(
+      (job) =>
+        job.status !==
+        "Completed",
     );
 
 
@@ -656,10 +651,9 @@ export async function getJobsForUser(
 
 export async function getJobsForDate(
   username: string,
-  date: string,
+  _date: string,
 ): Promise<JobsPageData> {
   return getJobsForUser(
     username,
-    date,
   );
 }

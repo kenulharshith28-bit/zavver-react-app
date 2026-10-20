@@ -1,5 +1,9 @@
 # Welcome to your Expo app 👋
 
+Install Zevvers on Android using the [verified APK installation guide](docs/android-installation.md).
+It links to the tested build with the startup and keyboard fixes. Older build
+pages and downloaded APKs can still contain the original crashing app.
+
 This is an [Expo](https://expo.dev) project created with [`create-expo-app`](https://www.npmjs.com/package/create-expo-app).
 
 ## Get started

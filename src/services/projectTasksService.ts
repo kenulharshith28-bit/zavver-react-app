@@ -94,6 +94,11 @@ export async function loadProjectTasks(
   );
 
   if (error) {
+    console.error(
+      "Failed to load project tasks:",
+      error,
+    );
+
     handleRpcError(
       error,
     );
@@ -109,6 +114,55 @@ export async function loadProjectTasks(
     throw new Error(
       response.message ??
       "Unable to load project tasks.",
+    );
+  }
+
+  return response.data;
+}
+
+export const getProjectTasks =
+  loadProjectTasks;
+
+export async function previewProjectTasks(
+  projectId: string,
+): Promise<ProjectTask[]> {
+  const token =
+    await requireToken();
+
+  const {
+    data,
+    error,
+  } = await supabase.rpc(
+    "mobile_preview_project_tasks",
+    {
+      p_token:
+        token,
+      p_project_id:
+        projectId,
+    },
+  );
+
+  if (error) {
+    console.error(
+      "Failed to preview project tasks:",
+      error,
+    );
+
+    handleRpcError(
+      error,
+    );
+  }
+
+  const response =
+    data as RpcResponse<ProjectTask[]>;
+
+  if (
+    !response.success ||
+    !response.data
+  ) {
+    throw new Error(
+      response.message ??
+      "Unable to preview project tasks.",
     );
   }
 

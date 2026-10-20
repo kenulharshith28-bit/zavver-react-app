@@ -1,7 +1,23 @@
+import { useEffect } from "react";
 import { Stack } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 
+import {
+  checkBackgroundGPS,
+} from "../src/services/backgroundLocationService";
+
 export default function RootLayout() {
+  useEffect(() => {
+    if (__DEV__) {
+      void checkBackgroundGPS().catch((caught) => {
+        console.error(
+          "GPS DEBUG failed:",
+          caught,
+        );
+      });
+    }
+  }, []);
+
   return (
     <>
       <Stack

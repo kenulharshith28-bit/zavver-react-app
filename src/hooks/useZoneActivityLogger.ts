@@ -1,305 +1,175 @@
-import {
-  useEffect,
-  useRef,
-} from "react";
+import AsyncStorage from "@react-native-async-storage/async-storage";
+import { useEffect, useRef } from "react";
 
-import {
-  logZoneEvent,
-} from "../services/gpsAuditService";
+import { logZoneTransition, supportsZoneEventRetries, ZoneEventError } from "../services/gpsAuditService";
+import { MAX_ACCEPTABLE_ACCURACY_M, MAX_FIX_AGE_MS, type ZoneAssessment } from "../services/gpsService";
+import { ZoneTransitionQueue, type PendingZoneTransition, type ZoneQueueSnapshot } from "../services/zoneTransitionQueue";
+import { getCurrentStaff } from "../utils/currentUser";
 
-const EXIT_CONFIRMATION_MS =
-  5 * 60 * 1000;
-
-type UseZoneActivityLoggerInput = {
+type Props = {
   enabled: boolean;
   token: string | null;
   reviewId: string | null;
-  insideZone: boolean | null;
   latitude: number | null;
   longitude: number | null;
   accuracy: number | null;
+  timestamp: number | null;
+  assessmentState: ZoneAssessment["state"] | null;
   initialConfirmedState?: boolean | null;
+  savedEventKeys?: string[];
+  onLogged?: () => void;
+  onError?: (message: string | null) => void;
 };
 
-export function useZoneActivityLogger({
-  enabled,
-  token,
-  reviewId,
-  insideZone,
-  latitude,
-  longitude,
-  accuracy,
-  initialConfirmedState = null,
-}: UseZoneActivityLoggerInput) {
-  const confirmedStateRef =
-    useRef<boolean | null>(
-      null,
-    );
+type Entry = {
+  queue: ZoneTransitionQueue;
+  retrySafe: boolean;
+  listeners: Map<symbol, { onLogged: () => void; onError: (message: string | null) => void }>;
+};
 
-  const exitTimerRef =
-    useRef<
-      ReturnType<
-        typeof setTimeout
-      > | null
-    >(null);
+// Share initialization and in-flight writes across unmount/reopen and Strict Mode.
+const queues = new Map<string, Promise<Entry>>();
 
-  const latestInsideZoneRef =
-    useRef<boolean | null>(
-      insideZone,
-    );
+function readSnapshot(raw: string | null, initial: boolean | null): ZoneQueueSnapshot {
+  if (raw) {
+    const value = JSON.parse(raw) as ZoneQueueSnapshot;
+    if (value.version !== 1 || !Array.isArray(value.pending) ||
+        ![true, false, null].includes(value.confirmed) || typeof value.blocked !== "boolean" ||
+        !(value.lastObservedAt === null || Number.isFinite(value.lastObservedAt)) ||
+        value.pending.some(({ state, fix, attempted }) =>
+          !["inside", "outside"].includes(state) || !fix ||
+          (attempted != null && typeof attempted !== "boolean") ||
+          !Number.isFinite(fix.latitude) || Math.abs(fix.latitude) > 90 ||
+          !Number.isFinite(fix.longitude) || Math.abs(fix.longitude) > 180 ||
+          !Number.isFinite(fix.accuracyMetres) || fix.accuracyMetres < 0 ||
+          fix.accuracyMetres > MAX_ACCEPTABLE_ACCURACY_M || !Number.isFinite(fix.timestamp) ||
+          fix.timestamp <= 0 || fix.timestamp > Number.MAX_SAFE_INTEGER)) {
+      throw new Error("Pending zone event storage is invalid. Please contact support.");
+    }
+    return value;
+  }
+  return { version: 1, confirmed: initial, lastObservedAt: null, pending: [], blocked: false };
+}
 
-  const latestLocationRef =
-    useRef({
-      latitude:
-        null as number | null,
+export function useZoneActivityLogger(props: Props) {
+  const latest = useRef(props);
+  const entryRef = useRef<Entry | null>(null);
+  const initializingFixes = useRef<PendingZoneTransition[]>([]);
+  const observeRef = useRef<() => void>(() => undefined);
 
-      longitude:
-        null as number | null,
+  // Run before lifecycle/observation effects; callbacks never capture old screen data.
+  useEffect(() => { latest.current = props; });
 
-      accuracy:
-        null as number | null,
+  useEffect(() => {
+    let active = true;
+    let attached: Entry | null = null;
+    const listenerId = Symbol("zone logger");
+    initializingFixes.current = [];
+    if (!props.enabled) return;
+    if (!props.token || !props.reviewId) {
+      const message = !props.token ? "Mobile session is missing. Please login again." : "The active Timesheet review is missing.";
+      console.error("[ZONE EVENT FAILED]", { message });
+      latest.current.onError?.(message);
+      return;
+    }
+    const reviewId = props.reviewId;
+
+    async function initialize() {
+      const staff = await getCurrentStaff();
+      if (!active) return;
+      if (!staff) throw new Error("Mobile staff session is missing. Please login again.");
+      const key = `zavver_zone_outbox_v1:${staff.id}:${reviewId}`;
+      let pending = queues.get(key);
+      if (!pending) {
+        pending = (async () => {
+          const raw = await AsyncStorage.getItem(key);
+          const entry: Entry = { retrySafe: false, listeners: new Map(),
+            queue: new ZoneTransitionQueue(readSnapshot(raw, latest.current.initialConfirmedState ?? null), {
+            persist: (snapshot) => AsyncStorage.setItem(key, JSON.stringify(snapshot)),
+            save: ({ state, fix }) => logZoneTransition(reviewId, state, fix, entry.retrySafe),
+            retryable: (error) => error instanceof ZoneEventError && error.retryable,
+            canReplay: () => entry.retrySafe,
+            onSaved: () => { for (const listener of entry.listeners.values()) listener.onLogged(); },
+            onError: (message) => { for (const listener of entry.listeners.values()) listener.onError(message); },
+            }),
+          };
+          return entry;
+        })();
+        queues.set(key, pending);
+        void pending.catch(() => { if (queues.get(key) === pending) queues.delete(key); });
+      }
+      const entry = await pending;
+      if (!active) return;
+      // A new session/deployment can safely resume a previously blocked outbox.
+      const retrySafe = await supportsZoneEventRetries();
+      if (!active) return;
+      entry.retrySafe = retrySafe;
+      await entry.queue.reconcile(latest.current.initialConfirmedState ?? null,
+        new Set(latest.current.savedEventKeys ?? []), retrySafe);
+      if (!active) return;
+      attached = entry;
+      entryRef.current = entry;
+      entry.listeners.set(listenerId, {
+        onLogged: () => latest.current.onLogged?.(),
+        onError: (message) => latest.current.onError?.(message),
+      });
+      entry.queue.attach();
+      for (const observation of initializingFixes.current) {
+        entry.queue.observe(observation.state, observation.fix);
+      }
+      initializingFixes.current = [];
+      observeRef.current();
+    }
+
+    void initialize().catch((error) => {
+      if (!active) return;
+      const message = error instanceof Error ? error.message : "Unable to initialize zone logging.";
+      console.error("[ZONE EVENT FAILED]", { reviewId, message });
+      latest.current.onError?.(message);
     });
 
-  const activeReviewIdRef =
-    useRef<string | null>(
-      null,
-    );
-
-  useEffect(() => {
-    latestInsideZoneRef.current =
-      insideZone;
-  }, [
-    insideZone,
-  ]);
-
-  useEffect(() => {
-    latestLocationRef.current = {
-      latitude,
-      longitude,
-      accuracy,
-    };
-  }, [
-    latitude,
-    longitude,
-    accuracy,
-  ]);
-
-  useEffect(() => {
-    if (
-      !enabled ||
-      !reviewId
-    ) {
-      confirmedStateRef.current =
-        null;
-      activeReviewIdRef.current =
-        null;
-
-      if (
-        exitTimerRef.current
-      ) {
-        clearTimeout(
-          exitTimerRef.current,
-        );
-
-        exitTimerRef.current =
-          null;
-      }
-
-      return;
-    }
-
-    if (
-      activeReviewIdRef.current !==
-      reviewId
-    ) {
-      activeReviewIdRef.current =
-        reviewId;
-      confirmedStateRef.current =
-        initialConfirmedState;
-
-      if (
-        exitTimerRef.current
-      ) {
-        clearTimeout(
-          exitTimerRef.current,
-        );
-
-        exitTimerRef.current =
-          null;
-      }
-    }
-  }, [
-    enabled,
-    reviewId,
-    initialConfirmedState,
-  ]);
-
-  useEffect(() => {
-    if (
-      !enabled ||
-      !token ||
-      !reviewId ||
-      insideZone == null
-    ) {
-      return;
-    }
-
-    if (insideZone) {
-      if (
-        exitTimerRef.current
-      ) {
-        clearTimeout(
-          exitTimerRef.current,
-        );
-
-        exitTimerRef.current =
-          null;
-      }
-
-      if (
-        confirmedStateRef.current ===
-        true
-      ) {
-        return;
-      }
-
-      const current =
-        latestLocationRef.current;
-
-      if (
-        current.latitude == null ||
-        current.longitude == null
-      ) {
-        return;
-      }
-
-      confirmedStateRef.current =
-        true;
-
-      void logZoneEvent({
-        token,
-        reviewId,
-        eventType:
-          "zone_enter",
-        latitude:
-          current.latitude,
-        longitude:
-          current.longitude,
-        insideZone:
-          true,
-        note:
-          current.accuracy != null
-            ? `Entered work zone. GPS accuracy +/-${Math.round(
-                current.accuracy,
-              )}m`
-            : "Entered work zone.",
-      }).catch(
-        (error) => {
-          console.error(
-            "zone_enter logging failed:",
-            error,
-          );
-
-          confirmedStateRef.current =
-            null;
-        },
-      );
-
-      return;
-    }
-
-    if (
-      confirmedStateRef.current ===
-      false
-    ) {
-      return;
-    }
-
-    if (
-      exitTimerRef.current
-    ) {
-      return;
-    }
-
-    console.log(
-      "Outside zone detected. Starting 5-minute confirmation timer.",
-    );
-
-    exitTimerRef.current =
-      setTimeout(
-        async () => {
-          exitTimerRef.current =
-            null;
-
-          if (
-            latestInsideZoneRef.current !==
-            false
-          ) {
-            return;
-          }
-
-          const current =
-            latestLocationRef.current;
-
-          if (
-            current.latitude == null ||
-            current.longitude == null
-          ) {
-            return;
-          }
-
-          try {
-            await logZoneEvent({
-              token,
-              reviewId,
-              eventType:
-                "zone_exit",
-              latitude:
-                current.latitude,
-              longitude:
-                current.longitude,
-              insideZone:
-                false,
-              note:
-                current.accuracy != null
-                  ? `Outside work zone for at least 5 minutes. GPS accuracy +/-${Math.round(
-                      current.accuracy,
-                    )}m`
-                  : "Outside work zone for at least 5 minutes.",
-            });
-
-            confirmedStateRef.current =
-              false;
-
-            console.log(
-              "Confirmed zone_exit saved.",
-            );
-          } catch (error) {
-            console.error(
-              "zone_exit logging failed:",
-              error,
-            );
-          }
-        },
-
-        EXIT_CONFIRMATION_MS,
-      );
-  }, [
-    enabled,
-    token,
-    reviewId,
-    insideZone,
-  ]);
-
-  useEffect(() => {
     return () => {
-      if (
-        exitTimerRef.current
-      ) {
-        clearTimeout(
-          exitTimerRef.current,
-        );
+      active = false;
+      if (attached) {
+        attached.listeners.delete(listenerId);
+        if (!attached.listeners.size) attached.queue.detach();
+      }
+      entryRef.current = null;
+    };
+  }, [props.enabled, props.token, props.reviewId]);
+
+  useEffect(() => {
+    const observe = () => {
+      const { enabled, token, reviewId, latitude, longitude, accuracy, timestamp, assessmentState } = latest.current;
+      const reason = !enabled ? "disabled" : !token ? "missing session" : !reviewId ? "missing review"
+        : latitude == null || longitude == null || accuracy == null || timestamp == null ? "waiting for GPS"
+        : assessmentState !== "inside" && assessmentState !== "outside" ? "GPS not confirmed"
+        : !entryRef.current ? "initializing outbox" : "ready";
+      console.log("[ZONE LOGGER STATE]", { enabled, hasToken: Boolean(token), reviewId,
+        latitude, longitude, accuracy, assessmentState, timestamp, reason, queue: entryRef.current?.queue.getStatus() });
+      if ((reason !== "ready" && reason !== "initializing outbox") || latitude == null || longitude == null || accuracy == null || timestamp == null ||
+          (assessmentState !== "inside" && assessmentState !== "outside")) return;
+      if (!Number.isFinite(latitude) || Math.abs(latitude) > 90 ||
+          !Number.isFinite(longitude) || Math.abs(longitude) > 180 ||
+          !Number.isFinite(accuracy) || accuracy < 0 || accuracy > MAX_ACCEPTABLE_ACCURACY_M ||
+          !Number.isFinite(timestamp) || timestamp <= 0 || timestamp > Number.MAX_SAFE_INTEGER ||
+          Date.now() - timestamp > MAX_FIX_AGE_MS || timestamp > Date.now() + 5000) {
+        console.log("[ZONE LOGGER STATE]", { reviewId, reason: "invalid or stale GPS observation" });
+        return;
+      }
+      // No exit delay. Uncertain observations never change the last confirmed state.
+      const fix = { latitude, longitude, accuracyMetres: accuracy, timestamp };
+      if (entryRef.current) {
+        entryRef.current.queue.observe(assessmentState, fix);
+      } else {
+        // Capability/storage reads can be slow too; retain changes before attach.
+        const tail = initializingFixes.current[initializingFixes.current.length - 1];
+        if (!tail || (timestamp > tail.fix.timestamp && tail.state !== assessmentState)) {
+          initializingFixes.current.push({ state: assessmentState, fix });
+        }
       }
     };
-  }, []);
+    observeRef.current = observe;
+    observe();
+  }, [props.enabled, props.token, props.reviewId, props.latitude, props.longitude, props.accuracy, props.timestamp, props.assessmentState]);
 }

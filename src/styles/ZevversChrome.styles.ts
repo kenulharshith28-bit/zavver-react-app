@@ -8,7 +8,8 @@ export const styles = StyleSheet.create({
     backgroundColor: colors.background,
   },
   header: {
-    overflow: "hidden",
+    zIndex: 10,
+    overflow: "visible",
     paddingHorizontal: 18,
     paddingBottom: 20,
     paddingTop: 12,
@@ -28,7 +29,7 @@ export const styles = StyleSheet.create({
     ],
   },
   topbar: {
-    zIndex: 2,
+    zIndex: 4,
     minHeight: 48,
     display: "flex",
     flexDirection: "row",
@@ -65,8 +66,29 @@ export const styles = StyleSheet.create({
     ...shadows.card,
   },
   heading: {
-    zIndex: 2,
+    zIndex: 1,
     marginTop: 16,
+  },
+  // Opt-in History header variant; other screens keep their original heading.
+  headingRow: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "flex-start",
+    gap: 8,
+  },
+  headingMain: { flex: 1, minWidth: 0 },
+  headingStatus: { flexShrink: 0, alignItems: "flex-end", marginTop: 2 },
+  headingTitleCompact: { fontSize: 23, lineHeight: 28 },
+  headingSubtitlePill: {
+    alignSelf: "flex-start",
+    marginTop: 8,
+    color: "#5d48d4",
+    backgroundColor: "#eeeaff",
+    paddingVertical: 6,
+    paddingHorizontal: 12,
+    borderRadius: 18,
+    fontSize: 10,
+    fontWeight: "800",
   },
   headingTitle: {
     color: colors.navy,

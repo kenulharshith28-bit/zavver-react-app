@@ -161,6 +161,8 @@ export function assessWorkZone(
 
   if (
     !fix ||
+    !Number.isFinite(fix.latitude) || Math.abs(fix.latitude) > 90 ||
+    !Number.isFinite(fix.longitude) || Math.abs(fix.longitude) > 180 ||
     !Number.isFinite(fix.timestamp) ||
     now - fix.timestamp > MAX_FIX_AGE_MS ||
     fix.timestamp > now + 5000
@@ -274,19 +276,25 @@ function positionToGPSFix(location: LocationObject): GPSFix {
   };
 }
 
-async function assertLocationReady() {
-  const permission = await Location.requestForegroundPermissionsAsync();
-
-  if (permission.status !== "granted") {
-    throw new Error(
-      "Location permission denied. Enable location in your device settings.",
-    );
-  }
-
+async function assertLocationReady(): Promise<void> {
   const servicesEnabled = await Location.hasServicesEnabledAsync();
 
   if (!servicesEnabled) {
-    throw new Error("Location services are turned off. Enable GPS/location services on this device.");
+    throw new Error(
+      "Location Services are disabled. Enable location on your device.",
+    );
+  }
+
+  let permission = await Location.getForegroundPermissionsAsync();
+
+  if (!permission.granted && permission.canAskAgain) {
+    permission = await Location.requestForegroundPermissionsAsync();
+  }
+
+  if (!permission.granted) {
+    throw new Error(
+      "Location permission denied. Allow location for Zevvers in your browser or device settings.",
+    );
   }
 
   await Location.enableNetworkProviderAsync().catch(() => undefined);
@@ -312,6 +320,13 @@ export async function watchGPSFixes(
   return Location.watchPositionAsync(
     LIVE_LOCATION_OPTIONS,
     (location) => {
+      console.log("[GPS FIX RECEIVED]", {
+        latitude: location.coords.latitude,
+        longitude: location.coords.longitude,
+        accuracy: location.coords.accuracy,
+        timestamp: location.timestamp,
+      });
+
       onFix(positionToGPSFix(location));
     },
     (error) => {

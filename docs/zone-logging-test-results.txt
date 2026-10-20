@@ -1,0 +1,114 @@
+Local verification captured on 2026-10-15.
+The PostgreSQL smoke tests used PGlite installed in the system temporary directory.
+ZONE_SQL_PGLITE_PATH pointed at that package; no app dependencies changed.
+The native GPS and Supabase boundaries in client tests are mocked.
+No live zone save or physical iPhone test was performed. No SQL was deployed.
+
+Command/check: npx tsc --noEmit
+Exit code: 0
+(no diagnostics)
+
+Command/check: npx expo lint
+Exit code: 0
+env: load .env.local
+env: export EXPO_PUBLIC_SUPABASE_ANON_KEY EXPO_PUBLIC_SUPABASE_URL
+
+C:\Gencey Global Compnay\Zavver Application\Zavver-Application\zavver-mobile-native\app\jobs.tsx
+  156:9  warning  The 'jobs' logical expression could make the dependencies of useMemo Hook (at line 171) change on every render. Move it inside the useMemo callback. Alternatively, wrap the initialization of 'jobs' in its own useMemo() Hook  react-hooks/exhaustive-deps
+
+✖ 1 problem (0 errors, 1 warning)
+
+Command/check: node --test tests/zone-logging.test.cjs tests/zone-logging-migration.test.cjs
+Exit code: 0
+✔ migration against success-only live function: auth, idempotency, contract, RLS and validation (4319.1714ms)
+✔ migration against success-and-log-id live function: auth, idempotency, contract, RLS and validation (3103.8543ms)
+✔ slow RPC retains rapid exit/entry/exit in observation order and ignores duplicate fixes (15.2154ms)
+✔ idempotent transient failure retries the same event after backoff, without a new fix (2.7051ms)
+✔ ambiguous failure without backend idempotency stays blocked across fixes and reopen (1.1684ms)
+✔ persisted outbox resumes in order and reconciles a reply lost after commit (1.9715ms)
+✔ unmount permits the in-flight acknowledgement to persist and prevents further sends or UI callbacks (1.668ms)
+✔ stale screen reload cannot undo a local acknowledgement and create another exit (1.7357ms)
+✔ storage failure prevents sending an event that has no durable outbox record (1.9112ms)
+✔ refresh callback failure does not retry an already committed event (1.4391ms)
+✔ 10m geofence retains accuracy envelope, stale/invalid fix rejection and uncertain boundary (1.613ms)
+✔ unknown saved sign-in is never fabricated as Inside; latest zone event seeds reopening (1.3858ms)
+✔ RPC sends the exact seven parameters and validates success/log_id without logging tokens (49.4233ms)
+✔ success-only deployed contract is rejected instead of marking the event saved (27.5471ms)
+✔ network failure retries only when backend idempotency is available (50.9841ms)
+✔ missing and expired sessions do not trigger an unsafe retry or leak server error details (47.8268ms)
+✔ a process killed after send cannot replay an unknown commit on the older backend (7.1411ms)
+✔ hook buffers outside/inside changes while outbox initialization is still pending (108.2615ms)
+✔ hook explains missing session before saving, then accepts the same fix when token becomes available (88.8477ms)
+✔ hook ignores uncertain, stale and inaccurate observations without consuming their timestamps (49.3391ms)
+✔ unmount/reopen shares the existing in-flight writer and invokes only the current refresh callback (58.2249ms)
+ℹ tests 21
+ℹ suites 0
+ℹ pass 21
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 7752.3385
+
+Command/check: Read-only live RPC metadata check (no writes; credentials omitted)
+Exit code: 0
+{"metadataReadStatus":401,"errorCategory":"unclassified"}
+
+Follow-up: fractional iPhone timestamps (2026-10-15)
+User runtime trace: a confirmed Inside observation at 4.5098m distance and 5m accuracy
+was rejected before the RPC because timestamp 1792060763933.834 is not an integer.
+Two new regression tests reproduced the failure before correction. The corrected
+hook, outbox restore and RPC service now preserve finite fractional milliseconds.
+Migration 002 upgrades the parser/capability after 001; neither was deployed here.
+The save-attempt artifact includes a controlled-clock replay of the supplied fix.
+Its Supabase result is mocked, not a live database write.
+
+Command: npx tsc --noEmit
+Exit code: 0
+(no diagnostics)
+
+Command: npx expo lint
+Exit code: 0
+env: load .env.local
+env: export EXPO_PUBLIC_SUPABASE_ANON_KEY EXPO_PUBLIC_SUPABASE_URL
+
+C:\Gencey Global Compnay\Zavver Application\Zavver-Application\zavver-mobile-native\app\jobs.tsx
+  156:9  warning  The 'jobs' logical expression could make the dependencies of useMemo Hook (at line 171) change on every render. Move it inside the useMemo callback. Alternatively, wrap the initialization of 'jobs' in its own useMemo() Hook  react-hooks/exhaustive-deps
+
+✖ 1 problem (0 errors, 1 warning)
+
+Command: node --test tests/zone-logging.test.cjs tests/zone-logging-migration.test.cjs
+Exit code: 0
+✔ migration against success-only live function: auth, idempotency, contract, RLS and validation (2822.7673ms)
+✔ migration against success-and-log-id live function: auth, idempotency, contract, RLS and validation (2205.7512ms)
+✔ slow RPC retains rapid exit/entry/exit in observation order and ignores duplicate fixes (8.8134ms)
+✔ idempotent transient failure retries the same event after backoff, without a new fix (2.192ms)
+✔ ambiguous failure without backend idempotency stays blocked across fixes and reopen (1.425ms)
+✔ persisted outbox resumes in order and reconciles a reply lost after commit (0.7832ms)
+✔ unmount permits the in-flight acknowledgement to persist and prevents further sends or UI callbacks (0.7923ms)
+✔ stale screen reload cannot undo a local acknowledgement and create another exit (0.5845ms)
+✔ storage failure prevents sending an event that has no durable outbox record (0.7284ms)
+✔ refresh callback failure does not retry an already committed event (0.614ms)
+✔ 10m geofence retains accuracy envelope, stale/invalid fix rejection and uncertain boundary (0.6479ms)
+✔ unknown saved sign-in is never fabricated as Inside; latest zone event seeds reopening (0.6477ms)
+✔ RPC sends the exact seven parameters and validates success/log_id without logging tokens (24.8101ms)
+✔ success-only deployed contract is rejected instead of marking the event saved (24.9031ms)
+✔ network failure retries only when backend idempotency is available (26.7282ms)
+✔ missing and expired sessions do not trigger an unsafe retry or leak server error details (26.5179ms)
+✔ a process killed after send cannot replay an unknown commit on the older backend (6.7811ms)
+✔ hook buffers outside/inside changes while outbox initialization is still pending (57.2823ms)
+✔ hook explains missing session before saving, then accepts the same fix when token becomes available (47.6927ms)
+✔ hook ignores uncertain, stale and inaccurate observations without consuming their timestamps (29.5125ms)
+✔ unmount/reopen shares the existing in-flight writer and invokes only the current refresh callback (27.1483ms)
+✔ iPhone fractional-millisecond fix reaches the real hook, queue and RPC service (39.8133ms)
+✔ fractional observation timestamps survive durable outbox restore and saved-key reconciliation (34.6778ms)
+✔ the integer-only backend wrapper cannot authorize retries of fractional keys (9.4605ms)
+✔ allowing fractional milliseconds still rejects stale, future, nonfinite and nonpositive GPS time (32.8549ms)
+ℹ tests 25
+ℹ suites 0
+ℹ pass 25
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 5273.7486

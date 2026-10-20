@@ -1,7 +1,7 @@
 import { Ionicons } from "@expo/vector-icons";
 import { useFocusEffect } from "expo-router";
-import { useCallback, useMemo, useState } from "react";
-import { Alert, Pressable, Text, TextInput, View } from "react-native";
+import { useCallback, useMemo, useRef, useState } from "react";
+import { Pressable, Text, TextInput, View } from "react-native";
 
 import {
   Card,
@@ -10,7 +10,7 @@ import {
   ZevversScreen,
 } from "../src/components/ZevversChrome";
 import {
-  loadAvailability,
+  loadAvailabilityFortnight,
   saveAvailability,
   syncAvailabilityCalendar,
 } from "../src/services/availabilityService";
@@ -18,6 +18,7 @@ import { styles } from "../src/styles/AvailabilityScreen.styles";
 import { colors } from "../src/styles/zavverTheme";
 import type {
   AvailabilityDay,
+  AvailabilityPeriod,
   SaveAvailabilityDay,
 } from "../src/types/availability";
 
@@ -48,12 +49,12 @@ function addDays(value: string, days: number) {
   return toIsoDate(date);
 }
 
-function getNextMondayIso() {
+function getNextFortnightStartIso() {
   const today = new Date();
   today.setHours(0, 0, 0, 0);
-  const day = today.getDay();
-  const daysUntilMonday = day === 1 ? 7 : (8 - day) % 7;
-  today.setDate(today.getDate() + daysUntilMonday);
+  // Match Flutter: advance the current week's Monday by one fortnight.
+  const daysSinceMonday = (today.getDay() + 6) % 7;
+  today.setDate(today.getDate() - daysSinceMonday + 14);
   return toIsoDate(today);
 }
 
@@ -82,12 +83,6 @@ function formatWeekRange(startDate: string) {
 function formatDayDate(value: string) {
   const date = parseIsoDate(value);
   return `${dateFormatter.format(date)} ${date.getFullYear()}`;
-}
-
-function isEditablePeriod(periodStart: string) {
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
-  return today.getTime() < parseIsoDate(periodStart).getTime();
 }
 
 function applyWeekOneToWeekTwo(days: AvailabilityDay[]) {
@@ -185,52 +180,60 @@ function AvailabilityRows({
 }
 
 export default function AvailabilityScreen() {
-  const [periodStart] = useState(getNextMondayIso);
-  const [days, setDays] = useState<AvailabilityDay[]>(() => makeBlankFortnight(getNextMondayIso()));
+  const [periodStart] = useState(getNextFortnightStartIso);
+  const [days, setDays] = useState<AvailabilityDay[]>(() => makeBlankFortnight(periodStart));
   const [repeatNextWeek, setRepeatNextWeek] = useState(true);
-  const [submittedAt, setSubmittedAt] = useState<string | null>(null);
-  const [editable, setEditable] = useState(true);
+  const [periods, setPeriods] = useState<AvailabilityPeriod[]>([]);
+  const [loaded, setLoaded] = useState(false);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
+  const loadVersion = useRef(0);
+  const savingRef = useRef(false);
 
   const load = useCallback(async () => {
+    if (savingRef.current) return;
+    const version = ++loadVersion.current;
     try {
       setLoading(true);
+      setLoaded(false);
       setError("");
       setSuccess("");
-      const result = await loadAvailability(periodStart);
-      const loadedDays = result.days.length === 14 ? result.days : makeBlankFortnight(periodStart);
+      const result = await loadAvailabilityFortnight(periodStart);
+      if (version !== loadVersion.current) return;
+      const loadedDays = result.flatMap((period) => period.days);
       setDays(loadedDays);
       setRepeatNextWeek(weeksMatch(loadedDays));
-      setSubmittedAt(result.submittedAt);
-      setEditable(result.editable);
+      setPeriods(result);
+      setLoaded(true);
     } catch (caught) {
-      const blankDays = makeBlankFortnight(periodStart);
-      setDays(blankDays);
-      setRepeatNextWeek(true);
-      setSubmittedAt(null);
-      setEditable(isEditablePeriod(periodStart));
+      if (version !== loadVersion.current) return;
+      // Retain the last saved data/draft, but never submit after an incomplete load.
       setError(caught instanceof Error ? caught.message : "Unable to load availability.");
     } finally {
-      setLoading(false);
+      if (version === loadVersion.current) setLoading(false);
     }
   }, [periodStart]);
 
   useFocusEffect(
     useCallback(() => {
       void load();
+      return () => { loadVersion.current += 1; };
     }, [load]),
   );
 
   const weekOne = useMemo(() => days.slice(0, 7), [days]);
   const weekTwo = useMemo(() => days.slice(7, 14), [days]);
   const selectedCount = days.filter((day) => day.isAvailable).length;
-  const locked = !editable;
+  const submittedAt = periods.length && periods.every((period) => period.submittedAt)
+    ? periods.map((period) => period.submittedAt!).sort().at(-1) ?? null
+    : null;
+  const locked = periods.some((period) => !period.editable);
+  const disabled = loading || saving || !loaded || locked;
 
   function updateDay(date: string, updater: (day: AvailabilityDay) => AvailabilityDay) {
-    if (locked) {
+    if (disabled) {
       return;
     }
 
@@ -272,7 +275,7 @@ export default function AvailabilityScreen() {
   }
 
   function toggleRepeat() {
-    if (locked) {
+    if (disabled) {
       return;
     }
 
@@ -288,10 +291,7 @@ export default function AvailabilityScreen() {
   }
 
   async function handleSubmit() {
-    if (locked) {
-      setError("This fortnight has already started, so availability can no longer be edited.");
-      return;
-    }
+    if (disabled || savingRef.current) return;
 
     const payload: SaveAvailabilityDay[] = days.map((day) => ({
       date: day.date,
@@ -299,59 +299,55 @@ export default function AvailabilityScreen() {
       note: day.isAvailable ? day.note?.trim() || null : null,
     }));
 
+    let savedCount = 0;
     try {
+      savingRef.current = true;
       setSaving(true);
       setError("");
       setSuccess("");
-      const result = await saveAvailability(periodStart, payload);
-      const savedDays = result.days.length === 14
-        ? result.days
-        : payload.map((item, index) => ({
-            date: item.date,
-            dayName: days[index]?.dayName ?? dayFormatter.format(parseIsoDate(item.date)),
-            isAvailable: item.isAvailable,
-            note: item.note,
-          }));
+      const results: AvailabilityPeriod[] = [];
+      let syncComplete = true;
+      let syncMessage = "";
+      for (const period of periods) {
+        const periodDays = payload.filter((day) => day.date >= period.periodStart && day.date <= period.periodEnd);
+        const result = await saveAvailability(period.periodStart, periodDays);
+        results.push(result);
+        savedCount += 1;
+        setPeriods((previous) => previous.map((item) => item.periodStart === result.periodStart ? result : item));
+        try {
+          const syncResult = await syncAvailabilityCalendar(period.periodStart);
+          if (!syncResult.success || syncResult.failed) {
+            syncComplete = false;
+            syncMessage = syncResult.message ?? syncMessage;
+          }
+        } catch {
+          syncComplete = false;
+        }
+      }
+      const savedDays = results.flatMap((period) => period.days);
       setDays(savedDays);
       setRepeatNextWeek(weeksMatch(savedDays));
-      setSubmittedAt(result.submittedAt);
-      setEditable(result.editable);
-
-      try {
-        const syncResult =
-          await syncAvailabilityCalendar(
-            periodStart,
-          );
-
-        setSuccess(
-          syncResult.success && !syncResult.failed
-            ? "Availability saved and Google Calendar sync is complete."
-            : "Availability saved successfully. Google Calendar sync is pending.",
-        );
-      } catch (syncError) {
-        console.error(
-          "Calendar sync error:",
-          syncError,
-        );
-
-        setSuccess(
-          "Availability saved successfully. Google Calendar sync is pending.",
-        );
-      }
+      setSuccess(syncComplete
+        ? "Availability saved and Google Calendar sync is complete."
+        : `Availability saved. ${syncMessage || "Google Calendar sync is pending; resubmit to retry."}`);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unable to save availability.");
+      const message = caught instanceof Error ? caught.message : "Unable to save availability.";
+      setError(savedCount ? `${savedCount} week saved. The remaining week could not be saved. Your changes are kept; resubmit to retry. ${message}` : message);
     } finally {
+      savingRef.current = false;
       setSaving(false);
     }
   }
 
   const headerRight = (
     <Pressable
+      accessibilityLabel="Refresh availability"
       accessibilityRole="button"
-      onPress={() => Alert.alert("PDF report", "Native PDF export is not wired yet. The availability data is saved through Supabase.")}
+      disabled={loading || saving}
+      onPress={() => void load()}
       style={styles.headerButton}
     >
-      <Ionicons color={colors.navy} name="document-text-outline" size={20} />
+      <Ionicons color={colors.navy} name="refresh-outline" size={20} />
     </Pressable>
   );
 
@@ -383,11 +379,11 @@ export default function AvailabilityScreen() {
         <Ionicons color={colors.navy} name="information-circle-outline" size={18} />
         <View style={styles.statusCopy}>
           <Text style={styles.statusTitle}>
-            {locked ? "Editing closed" : submittedAt ? "Submitted" : "Open for edits"}
+            {!loaded ? "Availability not loaded" : locked ? "Editing closed" : submittedAt ? "Submitted" : "Open for edits"}
           </Text>
           <Text style={styles.statusText}>
-            {locked
-              ? "This fortnight has started, so saved availability is read-only."
+            {!loaded ? "Refresh availability successfully before editing or submitting."
+              : locked ? "Saved availability is read-only for this period."
               : `${selectedCount} day${selectedCount === 1 ? "" : "s"} selected. You can resubmit until the fortnight begins.`}
           </Text>
         </View>
@@ -414,7 +410,7 @@ export default function AvailabilityScreen() {
         </View>
         <AvailabilityRows
           days={weekOne}
-          disabled={loading || saving || locked}
+          disabled={disabled}
           onNoteChange={updateNote}
           onToggle={toggleDay}
         />
@@ -425,9 +421,9 @@ export default function AvailabilityScreen() {
           accessibilityRole="checkbox"
           accessibilityState={{
             checked: repeatNextWeek,
-            disabled: loading || saving || locked,
+            disabled: disabled,
           }}
-          disabled={loading || saving || locked}
+          disabled={disabled}
           onPress={toggleRepeat}
           style={[
             styles.checkbox,
@@ -457,7 +453,7 @@ export default function AvailabilityScreen() {
         </View>
         <AvailabilityRows
           days={weekTwo}
-          disabled={loading || saving || locked}
+          disabled={disabled}
           mirrored={repeatNextWeek}
           onNoteChange={updateNote}
           onToggle={toggleDay}
@@ -466,11 +462,11 @@ export default function AvailabilityScreen() {
 
       <Pressable
         accessibilityRole="button"
-        disabled={loading || saving || locked}
+        disabled={disabled}
         onPress={() => void handleSubmit()}
         style={[
           styles.submitButton,
-          (loading || saving || locked) && styles.submitButtonDisabled,
+          disabled && styles.submitButtonDisabled,
         ]}
       >
         <Ionicons color={colors.surface} name={saving ? "sync-outline" : "send-outline"} size={19} />

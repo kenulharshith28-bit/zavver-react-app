@@ -12,7 +12,12 @@
       "bundleIdentifier": "com.expoharshith.zavvermobilenative",
       "infoPlist": {
         "ITSAppUsesNonExemptEncryption": false,
-        "NSLocationWhenInUseUsageDescription": "Zavvers uses your precise location to verify that you are at the assigned work site before starting a job."
+        "NSLocationWhenInUseUsageDescription": "Zevvers uses your location to verify the cleaning job site.",
+        "NSLocationAlwaysAndWhenInUseUsageDescription": "Zevvers tracks location during active cleaning shifts, including when the screen is locked.",
+        "NSLocationAlwaysUsageDescription": "Zevvers tracks location during active cleaning shifts, including when the screen is locked.",
+        "UIBackgroundModes": [
+          "location"
+        ]
       }
     },
     "android": {
@@ -22,7 +27,8 @@
         "backgroundImage": "./assets/images/android-icon-background.png",
         "monochromeImage": "./assets/images/android-icon-monochrome.png"
       },
-      "predictiveBackGestureEnabled": false
+      "predictiveBackGestureEnabled": false,
+      "package": "com.expoharshith.zavvermobilenative"
     },
     "web": {
       "output": "static",
@@ -33,7 +39,11 @@
       [
         "expo-location",
         {
-          "locationWhenInUsePermission": "Zavvers uses your precise location to verify that you are at the assigned work site before starting a job."
+          "isIosBackgroundLocationEnabled": true,
+          "isAndroidBackgroundLocationEnabled": true,
+          "isAndroidForegroundServiceEnabled": true,
+          "locationWhenInUsePermission": "Zevvers uses your location to verify your cleaning job site.",
+          "locationAlwaysAndWhenInUsePermission": "Zevvers uses background location during active cleaning shifts, including when your screen is locked."
         }
       ],
       [

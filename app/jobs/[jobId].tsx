@@ -2,7 +2,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { LinearGradient } from "expo-linear-gradient";
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Modal, Pressable, Text, View } from "react-native";
+import { Alert, Modal, Pressable, Text, View } from "react-native";
 
 import {
   Card,
@@ -13,6 +13,7 @@ import {
   StatusPill,
   ZevversScreen,
 } from "../../src/components/ZevversChrome";
+import ProjectTaskChecklist from "../../src/components/ProjectTaskChecklist";
 import {
   assessWorkZone,
   distanceMetres as calculateDistanceMetres,
@@ -25,32 +26,15 @@ import {
   type ZoneAssessment,
 } from "../../src/services/gpsService";
 import { getJobDetails } from "../../src/services/jobDetailsService";
+import {
+  completeProjectTask,
+  getProjectTasks,
+  previewProjectTasks,
+} from "../../src/services/projectTasksService";
 import { styles } from "../../src/styles/JobDetailsScreen.styles";
 import { colors } from "../../src/styles/zavverTheme";
 import type { JobDetailsData } from "../../src/types/jobDetails";
-
-const tasks = [
-  {
-    name: "Kitchen",
-    description: "Clean benches, sink, cupboards and kitchen surfaces.",
-    icon: "sparkles-outline" as const,
-  },
-  {
-    name: "Bathrooms",
-    description: "Clean shower, toilet, mirrors and bathroom surfaces.",
-    icon: "color-fill-outline" as const,
-  },
-  {
-    name: "Bedrooms",
-    description: "Vacuum floors and wipe accessible surfaces.",
-    icon: "cloud-outline" as const,
-  },
-  {
-    name: "Living Area",
-    description: "Vacuum, mop and clean general living areas.",
-    icon: "sparkles-outline" as const,
-  },
-];
+import type { ProjectTask } from "../../src/types/projectTasks";
 
 function firstParam(value: string | string[] | undefined) {
   return Array.isArray(value) ? value[0] : value;
@@ -158,7 +142,7 @@ function zoneStatusLabel(value: LiveGPSDetails["insideZone"]) {
     return "Outside";
   }
 
-  return "Not checked";
+  return "Uncertain";
 }
 
 function initialGPSDetails(): LiveGPSDetails {
@@ -203,10 +187,15 @@ export default function JobDetailsScreen() {
   const params = useLocalSearchParams();
   const jobId = firstParam(params.jobId);
   const occurrenceId = firstParam(params.occurrenceId);
+  const reviewId = firstParam(params.reviewId) ?? firstParam(params.review);
   const [details, setDetails] = useState<JobDetailsData | null>(null);
   const [loading, setLoading] = useState(true);
   const [starting, setStarting] = useState(false);
   const [error, setError] = useState("");
+  const [projectTasks, setProjectTasks] = useState<ProjectTask[]>([]);
+  const [tasksLoading, setTasksLoading] = useState(false);
+  const [tasksError, setTasksError] = useState("");
+  const [updatingTaskId, setUpdatingTaskId] = useState<string | null>(null);
   const [gpsMessage, setGpsMessage] = useState("");
   const [isInsideRange, setIsInsideRange] = useState(false);
   const [gpsDetails, setGpsDetails] = useState<LiveGPSDetails>(initialGPSDetails);
@@ -246,13 +235,53 @@ export default function JobDetailsScreen() {
     gpsWatcher.current = null;
   }, []);
 
+  const loadTasks = useCallback(
+    async (
+      projectId: string,
+      jobReviewId: string | undefined,
+    ) => {
+      try {
+        setTasksLoading(true);
+        setTasksError("");
+
+        setProjectTasks(
+          jobReviewId
+            ? await getProjectTasks(
+                projectId,
+                jobReviewId,
+              )
+            : await previewProjectTasks(
+                projectId,
+              ),
+        );
+      } catch (caught) {
+        console.error(
+          "Task loading failed:",
+          caught,
+        );
+        setProjectTasks([]);
+        setTasksError(caught instanceof Error ? caught.message : "Unable to load project tasks.");
+      } finally {
+        setTasksLoading(false);
+      }
+    },
+    [],
+  );
+
   function applyGPSFix(fix: GPSFix) {
     if (!zone) {
       return false;
     }
 
     const assessment = assessWorkZone(zone, fix);
-    const insideZone = assessment.state === "inside";
+    const insideZone =
+      assessment.state === "inside";
+    const zoneState =
+      assessment.state === "inside"
+        ? true
+        : assessment.state === "outside"
+          ? false
+          : null;
 
     setIsInsideRange(insideZone);
     setGpsDetails({
@@ -270,7 +299,8 @@ export default function JobDetailsScreen() {
       allowedRadiusMetres,
       updatedAt: fix.timestamp,
       tracking: "live",
-      insideZone,
+      insideZone:
+        zoneState,
     });
     setGpsMessage(
       insideZone
@@ -290,7 +320,12 @@ export default function JobDetailsScreen() {
         throw new Error("Scheduled job information is missing.");
       }
 
-      setDetails(await getJobDetails(jobId, occurrenceId));
+      const nextDetails = await getJobDetails(jobId, occurrenceId);
+      setDetails(nextDetails);
+      void loadTasks(
+        nextDetails.project.id,
+        reviewId,
+      );
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Unable to load job.");
     } finally {
@@ -298,7 +333,9 @@ export default function JobDetailsScreen() {
     }
   }, [
     jobId,
+    loadTasks,
     occurrenceId,
+    reviewId,
   ]);
 
   useFocusEffect(
@@ -410,6 +447,40 @@ export default function JobDetailsScreen() {
       setGpsMessage(caught instanceof Error ? caught.message : "Unable to verify GPS.");
     } finally {
       setStarting(false);
+    }
+  }
+
+  async function handleCompleteTask(task: ProjectTask) {
+    if (
+      !details ||
+      !reviewId ||
+      task.status === "completed" ||
+      updatingTaskId
+    ) {
+      return;
+    }
+
+    try {
+      setUpdatingTaskId(task.id);
+
+      await completeProjectTask(
+        task.id,
+        reviewId,
+      );
+
+      await loadTasks(
+        details.project.id,
+        reviewId,
+      );
+    } catch (caught) {
+      Alert.alert(
+        "Task Update Failed",
+        caught instanceof Error
+          ? caught.message
+          : "Unable to update task.",
+      );
+    } finally {
+      setUpdatingTaskId(null);
     }
   }
 
@@ -650,36 +721,14 @@ export default function JobDetailsScreen() {
           </Card>
 
           <Card>
-            <View style={styles.taskHead}>
-              <Text style={styles.cardTitle}>Tasks</Text>
-              <Text style={styles.taskCount}>{tasks.length} tasks</Text>
-            </View>
-            <View style={styles.taskList}>
-              {tasks.map((task, index) => (
-                <View
-                  key={task.name}
-                  style={styles.taskRow}
-                >
-                  <View
-                    style={[
-                      styles.taskIcon,
-                      index === 1 && styles.taskIconTeal,
-                      index === 2 && styles.taskIconPurple,
-                    ]}
-                  >
-                    <Ionicons
-                      color={index === 1 ? colors.tealDark : index === 2 ? colors.purple : colors.blue}
-                      name={task.icon}
-                      size={18}
-                    />
-                  </View>
-                  <View style={styles.taskCopy}>
-                    <Text style={styles.taskName}>{task.name}</Text>
-                    <Text style={styles.taskDescription}>{task.description}</Text>
-                  </View>
-                </View>
-              ))}
-            </View>
+            <ProjectTaskChecklist
+              error={tasksError}
+              loading={tasksLoading}
+              onComplete={(task) => void handleCompleteTask(task)}
+              readOnly={!reviewId}
+              tasks={projectTasks}
+              updatingTaskId={updatingTaskId}
+            />
           </Card>
 
           <Card>

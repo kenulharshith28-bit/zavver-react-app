@@ -570,7 +570,9 @@ export async function getHomeData(
           matchingReviews.some(
             (review) =>
               review.status ===
-              "Complete",
+                "Complete" ||
+              review.status ===
+                "Completed",
           );
 
 
@@ -592,8 +594,30 @@ export async function getHomeData(
             "active";
         }
 
+        const matchedReview =
+          matchingReviews.find(
+            (review) =>
+              review.status ===
+                "Complete" ||
+              review.status ===
+                "Completed",
+          ) ??
+          matchingReviews.find(
+            (review) =>
+              Boolean(
+                review.sign_in_time,
+              ) &&
+              !review.sign_out_time,
+          ) ??
+          matchingReviews[0] ??
+          null;
+
 
         return {
+          reviewId:
+            matchedReview?.id ??
+            null,
+
           occurrenceId:
             occurrence.id,
 

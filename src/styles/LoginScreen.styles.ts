@@ -1,4 +1,7 @@
-import { StyleSheet } from "react-native";
+import {
+  Platform,
+  StyleSheet,
+} from "react-native";
 
 export const styles = StyleSheet.create({
   page: {
@@ -11,6 +14,7 @@ export const styles = StyleSheet.create({
     bottom: 0,
     left: 0,
     overflow: "hidden",
+    pointerEvents: "none",
   },
   decoration: {
     position: "absolute",
@@ -87,14 +91,21 @@ export const styles = StyleSheet.create({
     borderColor: "rgba(255,255,255,0.8)",
     borderRadius: 24,
     backgroundColor: "rgba(255,255,255,0.94)",
-    shadowColor: "#253468",
-    shadowOpacity: 0.12,
-    shadowRadius: 28,
-    shadowOffset: {
-      width: 0,
-      height: 14,
-    },
-    elevation: 6,
+    ...Platform.select({
+      web: {
+        boxShadow: "0px 14px 28px rgba(37, 52, 104, 0.12)",
+      },
+      default: {
+        shadowColor: "#253468",
+        shadowOpacity: 0.12,
+        shadowRadius: 28,
+        shadowOffset: {
+          width: 0,
+          height: 14,
+        },
+        elevation: 6,
+      },
+    }),
   },
   heading: {
     alignItems: "center",
@@ -140,14 +151,13 @@ export const styles = StyleSheet.create({
   inputWrapperFocused: {
     borderColor: "#00bdb2",
     backgroundColor: "#ffffff",
-    shadowColor: "#00d0c4",
-    shadowOpacity: 0.08,
-    shadowRadius: 10,
-    shadowOffset: {
-      width: 0,
-      height: 0,
-    },
-    elevation: 1,
+    // Native shadows change Fabric's stacking context and reparent the input
+    // during focus, which closes Android's keyboard. Keep this visual web-only.
+    ...Platform.select({
+      web: {
+        boxShadow: "0px 0px 10px rgba(0, 208, 196, 0.08)",
+      },
+    }),
   },
   inputWrapperError: {
     borderColor: "#e65a66",
@@ -204,14 +214,21 @@ export const styles = StyleSheet.create({
     marginTop: 3,
     borderRadius: 14,
     overflow: "hidden",
-    shadowColor: "#253468",
-    shadowOpacity: 0.22,
-    shadowRadius: 12,
-    shadowOffset: {
-      width: 0,
-      height: 7,
-    },
-    elevation: 4,
+    ...Platform.select({
+      web: {
+        boxShadow: "0px 7px 12px rgba(37, 52, 104, 0.22)",
+      },
+      default: {
+        shadowColor: "#253468",
+        shadowOpacity: 0.22,
+        shadowRadius: 12,
+        shadowOffset: {
+          width: 0,
+          height: 7,
+        },
+        elevation: 4,
+      },
+    }),
   },
   submit: {
     height: 49,
@@ -236,8 +253,15 @@ export const styles = StyleSheet.create({
   },
   submitDisabled: {
     opacity: 0.72,
-    shadowOpacity: 0,
-    elevation: 0,
+    ...Platform.select({
+      web: {
+        boxShadow: "none",
+      },
+      default: {
+        shadowOpacity: 0,
+        elevation: 0,
+      },
+    }),
   },
   footer: {
     marginTop: "auto",

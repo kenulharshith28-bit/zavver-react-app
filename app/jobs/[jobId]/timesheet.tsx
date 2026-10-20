@@ -1,7 +1,7 @@
-import { Ionicons } from "@expo/vector-icons";
+import { Ionicons, MaterialCommunityIcons } from "@expo/vector-icons";
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Pressable, Text, View } from "react-native";
+import { Alert, Pressable, Text, View } from "react-native";
 
 import {
   Card,
@@ -12,15 +12,24 @@ import {
   StatusPill,
   ZevversScreen,
 } from "../../../src/components/ZevversChrome";
+import ProjectTaskChecklist from "../../../src/components/ProjectTaskChecklist";
 import { useZoneActivityLogger } from "../../../src/hooks/useZoneActivityLogger";
 import {
+  startBackgroundGPS,
+  stopBackgroundGPS,
+} from "../../../src/services/backgroundLocationService";
+import {
   assessWorkZone,
-  getFreshGPSFix,
   watchGPSFixes,
   type GPSFix,
   type LiveGPSDetails,
+  type ZoneAssessment,
   type WorkZone,
 } from "../../../src/services/gpsService";
+import {
+  completeProjectTask,
+  loadProjectTasks,
+} from "../../../src/services/projectTasksService";
 import {
   endTimesheetBreak,
   loadTimesheetWorkZone,
@@ -35,7 +44,9 @@ import type {
   TimesheetData,
   TimesheetRuntime,
 } from "../../../src/types/timesheet";
+import type { ProjectTask } from "../../../src/types/projectTasks";
 import { getMobileSessionToken } from "../../../src/utils/currentUser";
+import { activityEventLabel, initialConfirmedZoneState, savedZoneEventKeys } from "../../../src/utils/zoneActivity";
 
 function firstParam(value: string | string[] | undefined) {
   return Array.isArray(value) ? value[0] : value;
@@ -67,13 +78,80 @@ function formatTime(value: string | null) {
   });
 }
 
-function formatHours(value: number) {
-  const minutes = Math.max(0, Math.round(Number(value || 0) * 60));
-  return `${Math.floor(minutes / 60)}h ${String(minutes % 60).padStart(2, "0")}m`;
+function formatCoordinate(value: number | null) {
+  return value == null || !Number.isFinite(value)
+    ? "-"
+    : value.toFixed(6);
 }
 
-function normaliseEventType(value: string) {
-  return value.replace(/_/g, " ").replace(/\b\w/g, (letter) => letter.toUpperCase());
+function formatMetres(value: number | null) {
+  return value == null || !Number.isFinite(value)
+    ? "-"
+    : `${Math.round(value)} m`;
+}
+
+function formatGPSDate(value: number | null) {
+  if (!value) {
+    return "-";
+  }
+
+  return new Date(value).toLocaleTimeString("en-AU", {
+    hour: "numeric",
+    minute: "2-digit",
+    second: "2-digit",
+    hour12: true,
+  });
+}
+
+function zoneAssessmentLabel(value: ZoneAssessment["state"] | null) {
+  if (value === "inside") {
+    return "Inside Zone";
+  }
+
+  if (value === "outside") {
+    return "Outside Zone";
+  }
+
+  if (value === "uncertain") {
+    return "GPS Uncertain";
+  }
+
+  if (value === "unavailable") {
+    return "Zone Unavailable";
+  }
+
+  return "Checking GPS";
+}
+
+function trackingLabel(value: LiveGPSDetails["tracking"]) {
+  if (value === "requesting") {
+    return "Requesting";
+  }
+
+  if (value === "live") {
+    return "Live";
+  }
+
+  if (value === "error") {
+    return "Error";
+  }
+
+  return "Idle";
+}
+
+function timestampFromTime(value: string | null, fallbackDate: string | null) {
+  if (!value) {
+    return null;
+  }
+
+  const date =
+    value.includes("T") || !fallbackDate
+      ? new Date(value)
+      : new Date(`${fallbackDate}T${value}`);
+
+  return Number.isNaN(date.getTime())
+    ? null
+    : date.getTime();
 }
 
 function runtimeIntoData(previous: TimesheetData, runtime: TimesheetRuntime): TimesheetData {
@@ -81,7 +159,10 @@ function runtimeIntoData(previous: TimesheetData, runtime: TimesheetRuntime): Ti
     ...previous,
     review: runtime.review,
     breaks: runtime.breaks,
-    activityLogs: runtime.activityLogs,
+    // Activity rows are append-only; concurrent refreshes must not hide newer logs.
+    activityLogs: Array.from(new Map(
+      [...previous.activityLogs, ...runtime.activityLogs].map((log) => [log.id, log]),
+    ).values()),
   };
 }
 
@@ -111,38 +192,6 @@ function initialLiveLocation(): Pick<
   };
 }
 
-function initialConfirmedZoneState(data: TimesheetData | null) {
-  if (!data) {
-    return null;
-  }
-
-  const logs =
-    data.activityLogs
-      .slice()
-      .sort((a, b) => new Date(a.eventTime).getTime() - new Date(b.eventTime).getTime());
-
-  for (let index = logs.length - 1; index >= 0; index -= 1) {
-    const eventType =
-      logs[index].eventType.toLowerCase();
-
-    if (eventType === "zone_exit") {
-      return false;
-    }
-
-    if (
-      eventType === "zone_enter" ||
-      eventType === "sign_in"
-    ) {
-      return true;
-    }
-  }
-
-  return data.review.signInTime &&
-    !data.review.signOutTime
-    ? true
-    : null;
-}
-
 export default function TimesheetScreen() {
   const router = useRouter();
   const params = useLocalSearchParams();
@@ -152,14 +201,54 @@ export default function TimesheetScreen() {
   const [loading, setLoading] = useState(true);
   const [actionLoading, setActionLoading] = useState(false);
   const [error, setError] = useState("");
+  const [zoneLogError, setZoneLogError] = useState<string | null>(null);
   const [sessionToken, setSessionToken] = useState<string | null>(null);
+  const [projectTasks, setProjectTasks] = useState<ProjectTask[]>([]);
+  const [tasksLoading, setTasksLoading] = useState(false);
+  const [tasksError, setTasksError] = useState("");
+  const [updatingTaskId, setUpdatingTaskId] = useState<string | null>(null);
   const [workZone, setWorkZone] = useState<WorkZone | null>(null);
   const [liveLocation, setLiveLocation] = useState(initialLiveLocation);
+  const [liveZoneAssessment, setLiveZoneAssessment] = useState<ZoneAssessment | null>(null);
+  const [gpsStartupBlocked, setGpsStartupBlocked] = useState(false);
   const gpsWatcher = useRef<{ remove: () => void } | null>(null);
+
+  const loadTasks = useCallback(
+    async (
+      projectId: string,
+      reviewId: string,
+    ) => {
+      try {
+        setTasksLoading(true);
+        setTasksError("");
+
+        setProjectTasks(
+          await loadProjectTasks(
+            projectId,
+            reviewId,
+          ),
+        );
+      } catch (caught) {
+        console.error(
+          "Timesheet task loading failed:",
+          caught,
+        );
+        setProjectTasks([]);
+        setTasksError(caught instanceof Error ? caught.message : "Unable to load project tasks.");
+      } finally {
+        setTasksLoading(false);
+      }
+    },
+    [],
+  );
 
   const load = useCallback(async () => {
     setLoading(true);
     setError("");
+    setGpsStartupBlocked(false);
+    setLiveLocation(initialLiveLocation());
+    setLiveZoneAssessment(null);
+    setZoneLogError(null);
 
     try {
       if (!jobId || !occurrenceId) {
@@ -168,6 +257,10 @@ export default function TimesheetScreen() {
 
       const result = await startOrLoadTimesheet(jobId, occurrenceId);
       setData(result);
+      void loadTasks(
+        result.project.id,
+        result.review.id,
+      );
 
       const [
         zoneResult,
@@ -215,6 +308,7 @@ export default function TimesheetScreen() {
     }
   }, [
     jobId,
+    loadTasks,
     occurrenceId,
   ]);
 
@@ -243,6 +337,17 @@ export default function TimesheetScreen() {
         fix,
       );
 
+    console.log("[ZONE ASSESSED]", {
+      state: assessment.state,
+      distance: assessment.distanceMetres,
+      accuracy: assessment.accuracyMetres,
+      timestamp: fix.timestamp,
+    });
+
+    setLiveZoneAssessment(
+      assessment,
+    );
+
     setLiveLocation({
       latitude:
         fix.latitude,
@@ -268,8 +373,36 @@ export default function TimesheetScreen() {
   const timesheetActive =
     Boolean(
       data?.review.id &&
+        data.review.signInTime &&
+        !loading &&
         !data.review.signOutTime,
     );
+
+  useEffect(() => {
+    if (!data?.review.id) {
+      return;
+    }
+
+    if (timesheetActive) {
+      void startBackgroundGPS().catch((caught) => {
+        console.error(
+          "Background GPS start failed:",
+          caught,
+        );
+      });
+      return;
+    }
+
+    void stopBackgroundGPS().catch((caught) => {
+      console.error(
+        "Background GPS stop failed:",
+        caught,
+      );
+    });
+  }, [
+    data?.review.id,
+    timesheetActive,
+  ]);
 
   useEffect(() => {
     let active =
@@ -277,7 +410,8 @@ export default function TimesheetScreen() {
 
     if (
       !timesheetActive ||
-      !workZone
+      !workZone ||
+      gpsStartupBlocked
     ) {
       stopGPSWatcher();
       return;
@@ -285,27 +419,19 @@ export default function TimesheetScreen() {
 
     async function startTracking() {
       try {
-        const fix =
-          await getFreshGPSFix();
-
-        if (!active) {
-          return;
-        }
-
-        applyGPSFix(
-          fix,
-        );
-
         stopGPSWatcher();
 
+        // Start continuous tracking independently of a one-time GPS request.
         const subscription =
           await watchGPSFixes(
             (nextFix) => {
-              if (active) {
-                applyGPSFix(
-                  nextFix,
-                );
+              if (!active) {
+                return;
               }
+
+              applyGPSFix(
+                nextFix,
+              );
             },
             (message) => {
               if (!active) {
@@ -324,6 +450,9 @@ export default function TimesheetScreen() {
                 tracking:
                   "error",
               }));
+              setLiveZoneAssessment(
+                null,
+              );
             },
           );
 
@@ -338,10 +467,14 @@ export default function TimesheetScreen() {
           return;
         }
 
-        console.error(
-          "Timesheet GPS tracking failed:",
-          caught,
-        );
+        const message =
+          caught instanceof Error
+            ? caught.message
+            : "Unable to start GPS tracking.";
+        const permissionDenied =
+          /permission denied/i.test(
+            message,
+          );
 
         setLiveLocation((current) => ({
           ...current,
@@ -350,6 +483,31 @@ export default function TimesheetScreen() {
           tracking:
             "error",
         }));
+
+        setLiveZoneAssessment({
+          state:
+            "unavailable",
+          distanceMetres:
+            null,
+          accuracyMetres:
+            null,
+          message:
+            permissionDenied
+              ? "Location access is blocked. Enable it in your browser or phone settings."
+              : message,
+        });
+
+        if (permissionDenied) {
+          setGpsStartupBlocked(
+            true,
+          );
+          return;
+        }
+
+        console.error(
+          "Timesheet GPS tracking failed:",
+          caught,
+        );
       }
     }
 
@@ -362,6 +520,7 @@ export default function TimesheetScreen() {
     };
   }, [
     applyGPSFix,
+    gpsStartupBlocked,
     stopGPSWatcher,
     timesheetActive,
     workZone,
@@ -374,7 +533,7 @@ export default function TimesheetScreen() {
 
   const loggerInitialState = useMemo(
     () => initialConfirmedZoneState(
-      data,
+      data?.activityLogs ?? [],
     ),
     [data],
   );
@@ -387,16 +546,31 @@ export default function TimesheetScreen() {
     reviewId:
       data?.review.id ??
       null,
-    insideZone:
-      liveLocation.insideZone,
     latitude:
       liveLocation.latitude,
     longitude:
       liveLocation.longitude,
     accuracy:
       liveLocation.accuracyMetres,
+    timestamp:
+      liveLocation.updatedAt,
+    assessmentState:
+      liveZoneAssessment?.state ?? null,
     initialConfirmedState:
       loggerInitialState,
+    savedEventKeys: savedZoneEventKeys(data?.activityLogs ?? []),
+    onError: setZoneLogError,
+    onLogged:
+      () => {
+        if (data?.review.id) {
+          void refreshFromRuntime(
+            data.review.id,
+          ).catch((caught) => {
+            console.error("Timesheet activity refresh failed after a confirmed zone save.");
+            setError(caught instanceof Error ? caught.message : "Zone event saved; unable to refresh activity logs.");
+          });
+        }
+      },
   });
 
   const sortedLogs = useMemo(
@@ -407,13 +581,152 @@ export default function TimesheetScreen() {
     [data],
   );
 
+  const signInTime =
+    data?.review.signInTime ??
+    null;
+  const signOutTime =
+    data?.review.signOutTime ??
+    null;
+  const statusText =
+    signOutTime
+      ? "Completed"
+      : "Active";
+  const [now, setNow] = useState(() => Date.now());
+
+  useEffect(() => {
+    if (!signInTime || signOutTime) {
+      return;
+    }
+
+    const interval = setInterval(() => {
+      setNow(Date.now());
+    }, 1000);
+
+    return () => clearInterval(interval);
+  }, [
+    signInTime,
+    signOutTime,
+  ]);
+
+  const timerDate =
+    data?.review.scheduledDate ?? data?.occurrence.date ?? null;
+  const timerStart =
+    timestampFromTime(
+      signInTime,
+      timerDate,
+    );
+  let timerEnd =
+    signOutTime
+      ? timestampFromTime(
+          signOutTime,
+          timerDate,
+        )
+      : now;
+
+  if (timerEnd != null && timerStart != null && timerEnd < timerStart && signOutTime && !signOutTime.includes("T")) {
+    timerEnd += 24 * 60 * 60 * 1000;
+  }
+
+  const elapsedSeconds =
+    timerStart == null
+      ? 0
+      : Math.max(0, Math.floor(((timerEnd ?? now) - timerStart) / 1000));
+
+  const hours =
+    String(Math.floor(elapsedSeconds / 3600)).padStart(2, "0");
+  const minutes =
+    String(Math.floor((elapsedSeconds % 3600) / 60)).padStart(2, "0");
+  const seconds =
+    String(elapsedSeconds % 60).padStart(2, "0");
+  const breakCount =
+    data?.breaks.length ??
+    0;
+  const gpsStatus =
+    liveZoneAssessment?.state ??
+    null;
+  const gpsTestRows = [
+    {
+      label:
+        "Your Latitude",
+      value:
+        formatCoordinate(
+          liveLocation.latitude,
+        ),
+    },
+    {
+      label:
+        "Your Longitude",
+      value:
+        formatCoordinate(
+          liveLocation.longitude,
+        ),
+    },
+    {
+      label:
+        "Site Latitude",
+      value:
+        formatCoordinate(
+          workZone?.latitude ?? null,
+        ),
+    },
+    {
+      label:
+        "Site Longitude",
+      value:
+        formatCoordinate(
+          workZone?.longitude ?? null,
+        ),
+    },
+    {
+      label:
+        "Distance",
+      value:
+        formatMetres(
+          liveZoneAssessment?.distanceMetres ?? null,
+        ),
+    },
+    {
+      label:
+        "Accuracy",
+      value:
+        formatMetres(
+          liveLocation.accuracyMetres,
+        ),
+    },
+    {
+      label:
+        "Allowed Radius",
+      value:
+        formatMetres(
+          workZone?.radiusMetres ?? null,
+        ),
+    },
+    {
+      label:
+        "Last Updated",
+      value:
+        formatGPSDate(
+          liveLocation.updatedAt,
+        ),
+    },
+    {
+      label:
+        "Tracking",
+      value:
+        trackingLabel(
+          liveLocation.tracking,
+        ),
+    },
+  ];
+
   async function refreshFromRuntime(reviewId: string) {
     if (!data) {
       return;
     }
 
     const runtime = await refreshTimesheetRuntime(reviewId);
-    setData(runtimeIntoData(data, runtime));
+    setData((current) => current?.review.id === reviewId ? runtimeIntoData(current, runtime) : current);
+    setError("");
   }
 
   async function toggleBreak() {
@@ -428,11 +741,44 @@ export default function TimesheetScreen() {
       const runtime = activeBreak
         ? await endTimesheetBreak(data.review.id)
         : await startTimesheetBreak(data.review.id);
-      setData(runtimeIntoData(data, runtime));
+      setData((current) => current?.review.id === runtime.review.id ? runtimeIntoData(current, runtime) : current);
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Unable to update break.");
     } finally {
       setActionLoading(false);
+    }
+  }
+
+  async function handleCompleteTask(task: ProjectTask) {
+    if (
+      !data ||
+      task.status === "completed" ||
+      updatingTaskId
+    ) {
+      return;
+    }
+
+    try {
+      setUpdatingTaskId(task.id);
+
+      await completeProjectTask(
+        task.id,
+        data.review.id,
+      );
+
+      await loadTasks(
+        data.project.id,
+        data.review.id,
+      );
+    } catch (caught) {
+      Alert.alert(
+        "Unable to complete task",
+        caught instanceof Error
+          ? caught.message
+          : "Please try again.",
+      );
+    } finally {
+      setUpdatingTaskId(null);
     }
   }
 
@@ -505,42 +851,138 @@ export default function TimesheetScreen() {
             </Text>
           </Card>
 
-          <Card style={styles.timerCard}>
-            <View style={styles.timerIcon}>
-              <Ionicons color={colors.surface} name="timer-outline" size={27} />
+          <View style={styles.timeStartedCard}>
+            <View style={styles.timeStartedHeader}>
+              <Ionicons color="#1E2A5A" name="time-outline" size={14} />
+              <Text style={styles.timeStartedTitle}>Time Started</Text>
             </View>
-            <Text style={styles.timerLabel}>Working Time</Text>
-            <Text style={styles.timerValue}>{formatHours(data.review.workingHours)}</Text>
-            <View style={styles.timeGrid}>
-              <View style={styles.timeCell}>
-                <Text style={styles.timeLabel}>Sign In</Text>
-                <Text style={styles.timeValue}>{formatTime(data.review.signInTime)}</Text>
+
+            <Text style={styles.digitalTimer}>
+              {hours} : {minutes} : {seconds}
+            </Text>
+
+            <View style={styles.timerLabelsRow}>
+              <Text style={styles.timerLabelSmall}>Hours</Text>
+              <Text style={styles.timerLabelSmall}>Minutes</Text>
+              <Text style={styles.timerLabelSmall}>Seconds</Text>
+            </View>
+
+            <View style={styles.timerDivider} />
+
+            <View style={styles.timerInfoRow}>
+              <View style={styles.timerInfoItem}>
+                <Ionicons color="#6C7A9C" name="calendar-outline" size={16} />
+                <Text style={styles.timerInfoLabel}>Sign In</Text>
+                <Text style={styles.timerInfoValue}>{formatTime(signInTime)}</Text>
               </View>
-              <View style={styles.timeCell}>
-                <Text style={styles.timeLabel}>Sign Out</Text>
-                <Text style={styles.timeValue}>{formatTime(data.review.signOutTime)}</Text>
+
+              <View style={styles.timerInfoSeparator} />
+
+              <View style={styles.timerInfoItem}>
+                <MaterialCommunityIcons
+                  color="#6C7A9C"
+                  name="chart-timeline-variant"
+                  size={16}
+                />
+                <Text style={styles.timerInfoLabel}>Status</Text>
+                <Text
+                  style={[
+                    styles.timerInfoValue,
+                    {
+                      color: signOutTime ? "#00A884" : "#2C5CC5",
+                    },
+                  ]}
+                >
+                  {statusText}
+                </Text>
               </View>
-              <View style={styles.timeCell}>
-                <Text style={styles.timeLabel}>Breaks</Text>
-                <Text style={styles.timeValue}>{data.breaks.length}</Text>
+            </View>
+          </View>
+
+          <View style={styles.breakCard}>
+            <View style={styles.breakLeft}>
+              <View style={styles.breakIconWrap}>
+                <MaterialCommunityIcons color="#6A5AE0" name="coffee-outline" size={18} />
               </View>
+
+              <View style={styles.breakCopy}>
+                <Text style={styles.breakTitle}>Break</Text>
+                <Text style={styles.breakSubtitle}>
+                  {breakCount > 0
+                    ? `${breakCount} break${breakCount > 1 ? "s" : ""} recorded`
+                    : "No break started yet"}
+                </Text>
+              </View>
+            </View>
+
+            {!signOutTime ? (
+              <Pressable
+                accessibilityRole="button"
+                disabled={actionLoading}
+                onPress={() => void toggleBreak()}
+                style={[
+                  styles.breakButtonSmall,
+                  actionLoading && styles.breakButtonSmallDisabled,
+                ]}
+              >
+                <Text style={styles.breakButtonSmallText}>
+                  {actionLoading
+                    ? "UPDATING..."
+                    : activeBreak
+                      ? "END BREAK"
+                      : "+ START BREAK"}
+                </Text>
+              </Pressable>
+            ) : null}
+          </View>
+
+          <Card style={styles.gpsTestCard}>
+            <View style={styles.gpsTestHeader}>
+              <View>
+                <Text style={styles.sectionTitle}>GPS Test</Text>
+                <Text style={styles.sectionHint}>Latitude and longitude</Text>
+              </View>
+              <View
+                style={[
+                  styles.gpsStatusBadge,
+                  gpsStatus === "inside" && styles.gpsStatusInside,
+                  gpsStatus === "outside" && styles.gpsStatusOutside,
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.gpsStatusText,
+                    gpsStatus === "inside" && styles.gpsStatusTextInside,
+                    gpsStatus === "outside" && styles.gpsStatusTextOutside,
+                  ]}
+                >
+                  {zoneAssessmentLabel(gpsStatus)}
+                </Text>
+              </View>
+            </View>
+
+            <View style={styles.gpsTestGrid}>
+              {gpsTestRows.map((item) => (
+                <View
+                  key={item.label}
+                  style={styles.gpsTestRow}
+                >
+                  <Text style={styles.gpsTestLabel}>{item.label}</Text>
+                  <Text style={styles.gpsTestValue}>{item.value}</Text>
+                </View>
+              ))}
             </View>
           </Card>
 
-          <View style={styles.actionRow}>
-            <GradientButton
-              disabled={actionLoading || data.review.signOutTime != null}
-              icon={activeBreak ? "play" : "pause"}
-              label={
-                actionLoading
-                  ? "UPDATING..."
-                  : activeBreak
-                    ? "END BREAK"
-                    : "START BREAK"
-              }
-              onPress={() => void toggleBreak()}
+          <Card>
+            <ProjectTaskChecklist
+              error={tasksError}
+              loading={tasksLoading}
+              onComplete={(task) => void handleCompleteTask(task)}
+              tasks={projectTasks}
+              updatingTaskId={updatingTaskId}
             />
-          </View>
+          </Card>
 
           <Card>
             <View style={styles.sectionHead}>
@@ -586,6 +1028,7 @@ export default function TimesheetScreen() {
               <Text style={styles.sectionTitle}>Work & Location Logs</Text>
               <Text style={styles.sectionHint}>{sortedLogs.length} logs</Text>
             </View>
+            {zoneLogError ? <Text style={styles.logNote}>{zoneLogError}</Text> : null}
             {sortedLogs.length ? (
               sortedLogs.map((log) => (
                 <View key={log.id} style={styles.logRow}>
@@ -598,11 +1041,15 @@ export default function TimesheetScreen() {
                     ]}
                   />
                   <View style={styles.logCopy}>
-                    <Text style={styles.logName}>{normaliseEventType(log.eventType)}</Text>
+                    <Text style={styles.logName}>{activityEventLabel(log)}</Text>
                     <Text style={styles.logNote}>{log.note || "Timesheet activity recorded."}</Text>
                   </View>
                   <Text style={styles.logZone}>
-                    {log.insideZone === false ? "Outside" : "Inside"}
+                    {log.insideZone === true
+                      ? "Inside"
+                      : log.insideZone === false
+                        ? "Outside"
+                        : "Unknown"}
                   </Text>
                 </View>
               ))

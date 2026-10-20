@@ -1,4 +1,5 @@
 import { Ionicons } from "@expo/vector-icons";
+import * as ImagePicker from "expo-image-picker";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useEffect, useMemo, useState } from "react";
 import { Alert, Image, Pressable, Text, TextInput, View } from "react-native";
@@ -13,6 +14,7 @@ import {
   deleteInspectionPhoto,
   loadInspection,
   saveInspectionRemarks,
+  uploadInspectionPhoto,
 } from "../../../../src/services/inspectionService";
 import { styles } from "../../../../src/styles/InspectionScreen.styles";
 import { colors } from "../../../../src/styles/zavverTheme";
@@ -41,6 +43,7 @@ export default function InspectionScreen() {
   const [deletedPhotoIds, setDeletedPhotoIds] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [uploading, setUploading] = useState(false);
   const [error, setError] = useState("");
 
   const title = inspectionType === "post" ? "Post-Inspection" : "Pre-Inspection";
@@ -102,10 +105,198 @@ export default function InspectionScreen() {
     inspectionType,
   ]);
 
-  function showNativePickerNotice() {
+  async function uploadSelectedImages(
+    selectedImages: ImagePicker.ImagePickerAsset[],
+  ) {
+    if (!reviewId) {
+      Alert.alert(
+        "Error",
+        "Job review ID not found.",
+      );
+      return;
+    }
+
+    const remainingSlots =
+      MAX_PHOTOS -
+      existingPhotos.length;
+
+    if (remainingSlots <= 0) {
+      Alert.alert(
+        "Photo limit reached",
+        `You can upload up to ${MAX_PHOTOS} inspection photos.`,
+      );
+      return;
+    }
+
+    const imagesToUpload =
+      selectedImages.slice(
+        0,
+        remainingSlots,
+      );
+
+    if (
+      selectedImages.length >
+      remainingSlots
+    ) {
+      Alert.alert(
+        "Photo limit",
+        `Only ${remainingSlots} more ${remainingSlots === 1 ? "photo can" : "photos can"} be uploaded.`,
+      );
+    }
+
+    try {
+      setUploading(true);
+      setError("");
+
+      const uploadedPhotos:
+        InspectionMedia[] = [];
+
+      for (const image of imagesToUpload) {
+        const uploaded =
+          await uploadInspectionPhoto(
+            reviewId,
+            inspectionType,
+            {
+              uri:
+                image.uri,
+              name:
+                image.fileName ||
+                `inspection-${Date.now()}.jpg`,
+              type:
+                image.mimeType ||
+                "image/jpeg",
+              size:
+                image.fileSize,
+            },
+          );
+
+        uploadedPhotos.push(
+          uploaded,
+        );
+      }
+
+      setExistingPhotos(
+        (previous) => [
+          ...previous,
+          ...uploadedPhotos,
+        ],
+      );
+
+      Alert.alert(
+        "Success",
+        uploadedPhotos.length === 1
+          ? "Photo uploaded successfully!"
+          : "Inspection photos uploaded successfully!",
+      );
+    } catch (caught) {
+      console.error(
+        "Image upload error:",
+        caught,
+      );
+
+      Alert.alert(
+        "Upload Failed",
+        caught instanceof Error
+          ? caught.message
+          : "Unable to upload image.",
+      );
+    } finally {
+      setUploading(false);
+    }
+  }
+
+  async function handleAddPhoto() {
+    const permission =
+      await ImagePicker.requestMediaLibraryPermissionsAsync();
+
+    if (!permission.granted) {
+      Alert.alert(
+        "Permission Required",
+        "Please allow access to your photo library.",
+      );
+      return;
+    }
+
+    const remainingSlots =
+      MAX_PHOTOS -
+      existingPhotos.length;
+
+    const result =
+      await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: [
+          "images",
+        ],
+        allowsMultipleSelection:
+          true,
+        selectionLimit:
+          remainingSlots,
+        quality:
+          0.8,
+      });
+
+    if (result.canceled) {
+      return;
+    }
+
+    await uploadSelectedImages(
+      result.assets,
+    );
+  }
+
+  async function handleTakePhoto() {
+    const permission =
+      await ImagePicker.requestCameraPermissionsAsync();
+
+    if (!permission.granted) {
+      Alert.alert(
+        "Permission Required",
+        "Please allow access to the camera.",
+      );
+      return;
+    }
+
+    const result =
+      await ImagePicker.launchCameraAsync({
+        mediaTypes: [
+          "images",
+        ],
+        quality:
+          0.8,
+      });
+
+    if (result.canceled) {
+      return;
+    }
+
+    await uploadSelectedImages([
+      result.assets[0],
+    ]);
+  }
+
+  function showPhotoSourceOptions() {
     Alert.alert(
-      "Photo capture not connected yet",
-      "Wire this button to expo-image-picker for native camera/gallery uploads. Existing secure photos and remarks still load and save.",
+      "Add Photo",
+      "Choose a photo source.",
+      [
+        {
+          text:
+            "Take Photo",
+          onPress:
+            () => void handleTakePhoto(),
+        },
+        {
+          text:
+            "Choose from Gallery",
+          onPress:
+            () => void handleAddPhoto(),
+        },
+        {
+          text:
+            "Cancel",
+          style:
+            "cancel",
+        },
+      ],
     );
   }
 
@@ -168,8 +359,8 @@ export default function InspectionScreen() {
               {existingPhotos.length < MAX_PHOTOS ? (
                 <Pressable
                   accessibilityRole="button"
-                  disabled={saving}
-                  onPress={showNativePickerNotice}
+                  disabled={saving || uploading}
+                  onPress={showPhotoSourceOptions}
                   style={[styles.photoTile, styles.addTile]}
                 >
                   <Ionicons color={colors.navy} name="add" size={23} />
@@ -181,7 +372,7 @@ export default function InspectionScreen() {
                   <Image source={{ uri: photo.url }} style={styles.photo} />
                   <Pressable
                     accessibilityRole="button"
-                    disabled={saving}
+                    disabled={saving || uploading}
                     onPress={() => removePhoto(photo.id)}
                     style={styles.deletePhoto}
                   >
@@ -196,8 +387,8 @@ export default function InspectionScreen() {
             <View style={styles.photoActions}>
               <Pressable
                 accessibilityRole="button"
-                disabled={saving || existingPhotos.length >= MAX_PHOTOS}
-                onPress={showNativePickerNotice}
+                disabled={saving || uploading || existingPhotos.length >= MAX_PHOTOS}
+                onPress={() => void handleTakePhoto()}
                 style={styles.photoAction}
               >
                 <Ionicons color={colors.surface} name="camera-outline" size={16} />
@@ -205,8 +396,8 @@ export default function InspectionScreen() {
               </Pressable>
               <Pressable
                 accessibilityRole="button"
-                disabled={saving || existingPhotos.length >= MAX_PHOTOS}
-                onPress={showNativePickerNotice}
+                disabled={saving || uploading || existingPhotos.length >= MAX_PHOTOS}
+                onPress={() => void handleAddPhoto()}
                 style={[styles.photoAction, styles.uploadAction]}
               >
                 <Ionicons color={colors.navy} name="cloud-upload-outline" size={16} />
@@ -243,15 +434,15 @@ export default function InspectionScreen() {
         </View>
         <Pressable
           accessibilityRole="button"
-          disabled={loading || saving || !reviewId}
+          disabled={loading || saving || uploading || !reviewId}
           onPress={() => void handleSave()}
           style={[
             styles.saveButton,
-            (loading || saving || !reviewId) && styles.saveButtonDisabled,
+            (loading || saving || uploading || !reviewId) && styles.saveButtonDisabled,
           ]}
         >
           <Ionicons color={colors.surface} name="save-outline" size={17} />
-          <Text style={styles.saveText}>{saving ? "SAVING..." : "SAVE"}</Text>
+          <Text style={styles.saveText}>{saving ? "SAVING..." : uploading ? "UPLOADING..." : "SAVE"}</Text>
         </Pressable>
       </Card>
     </ZevversScreen>

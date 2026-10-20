@@ -12,6 +12,9 @@ import {
   ZevversScreen,
 } from "../../../src/components/ZevversChrome";
 import {
+  stopBackgroundGPS,
+} from "../../../src/services/backgroundLocationService";
+import {
   finishTimesheet,
   loadTimesheetByReview,
 } from "../../../src/services/timesheetService";
@@ -145,6 +148,12 @@ export default function CompleteJobScreen() {
       setActionLoading(true);
       setError("");
       await finishTimesheet(reviewId, status);
+      await stopBackgroundGPS().catch((caught) => {
+        console.error(
+          "Background GPS stop failed:",
+          caught,
+        );
+      });
       router.replace("/history");
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Unable to complete job.");
@@ -222,7 +231,13 @@ export default function CompleteJobScreen() {
                   <Text style={styles.logName}>{normaliseEventType(log.eventType)}</Text>
                   <Text style={styles.logNote}>{log.note || "Timesheet activity recorded."}</Text>
                 </View>
-                <Text style={styles.logZone}>{log.insideZone === false ? "Outside" : "Inside"}</Text>
+                <Text style={styles.logZone}>
+                  {log.insideZone === true
+                    ? "Inside"
+                    : log.insideZone === false
+                      ? "Outside"
+                      : "Unknown"}
+                </Text>
               </View>
             ))}
             {visibleLogs.length === 0 ? <Text style={styles.emptyText}>No location logs were recorded.</Text> : null}

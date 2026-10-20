@@ -353,6 +353,9 @@ export const styles = StyleSheet.create({
     paddingVertical: 7,
     paddingHorizontal: 9,
   },
+  taskRowCompleted: {
+    backgroundColor: "#eefbf8",
+  },
   taskIcon: {
     width: 34,
     height: 34,
@@ -366,6 +369,9 @@ export const styles = StyleSheet.create({
   },
   taskIconPurple: {
     backgroundColor: colors.purpleSoft,
+  },
+  taskIconCompleted: {
+    backgroundColor: "#dffaf6",
   },
   taskCopy: {
     flex: 1,
@@ -381,6 +387,24 @@ export const styles = StyleSheet.create({
     color: "#65748f",
     fontSize: 8,
     lineHeight: 12,
+  },
+  taskMeta: {
+    marginTop: 5,
+    color: "#8a96aa",
+    fontSize: 8,
+    fontWeight: "900",
+  },
+  taskCompletedText: {
+    marginTop: 5,
+    color: colors.tealDark,
+    fontSize: 8,
+    fontWeight: "900",
+  },
+  taskError: {
+    color: colors.danger,
+    fontSize: 8.5,
+    fontWeight: "800",
+    lineHeight: 13,
   },
   referenceBox: {
     flexDirection: "row",

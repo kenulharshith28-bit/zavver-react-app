@@ -29,6 +29,10 @@ export type HomeProjectRole =
 
 
 export type HomeJob = {
+  reviewId:
+    | string
+    | null;
+
   occurrenceId: string;
 
   projectId: string;

@@ -1,7 +1,7 @@
 import { Ionicons } from "@expo/vector-icons";
 import { LinearGradient } from "expo-linear-gradient";
 import { useRouter } from "expo-router";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import {
   ActivityIndicator,
   Image,
@@ -25,6 +25,7 @@ type FocusedField =
 
 export default function LoginScreen() {
   const router = useRouter();
+  const passwordInputRef = useRef<TextInput>(null);
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
@@ -99,7 +100,6 @@ export default function LoginScreen() {
       style={styles.page}
     >
       <View
-        pointerEvents="none"
         style={styles.decorationLayer}
       >
         <LinearGradient
@@ -143,7 +143,9 @@ export default function LoginScreen() {
         >
           <ScrollView
             contentContainerStyle={styles.scrollContent}
+            keyboardDismissMode="none"
             keyboardShouldPersistTaps="handled"
+            removeClippedSubviews={false}
             showsVerticalScrollIndicator={false}
           >
             <View style={styles.container}>
@@ -200,6 +202,7 @@ export default function LoginScreen() {
                     </Text>
 
                     <View
+                      collapsable={false}
                       style={[
                         styles.inputWrapper,
                         focusedField === "username" &&
@@ -215,6 +218,7 @@ export default function LoginScreen() {
                       />
 
                       <TextInput
+                        accessibilityLabel="Username"
                         autoCapitalize="none"
                         autoComplete="username"
                         autoCorrect={false}
@@ -228,9 +232,13 @@ export default function LoginScreen() {
                           }
                         }}
                         onFocus={() => setFocusedField("username")}
+                        onSubmitEditing={() => passwordInputRef.current?.focus()}
                         placeholder="Enter your username"
                         placeholderTextColor="#9aa6b8"
+                        returnKeyType="next"
                         style={styles.input}
+                        submitBehavior="submit"
+                        testID="login-username"
                         value={username}
                       />
                     </View>
@@ -242,6 +250,7 @@ export default function LoginScreen() {
                     </Text>
 
                     <View
+                      collapsable={false}
                       style={[
                         styles.inputWrapper,
                         focusedField === "password" &&
@@ -257,7 +266,10 @@ export default function LoginScreen() {
                       />
 
                       <TextInput
+                        accessibilityLabel="Password"
+                        autoCapitalize="none"
                         autoComplete="current-password"
+                        autoCorrect={false}
                         editable={!loading}
                         onBlur={() => setFocusedField(null)}
                         onChangeText={(value) => {
@@ -268,10 +280,15 @@ export default function LoginScreen() {
                           }
                         }}
                         onFocus={() => setFocusedField("password")}
+                        onSubmitEditing={() => void handleLogin()}
                         placeholder="Enter your password"
                         placeholderTextColor="#9aa6b8"
+                        ref={passwordInputRef}
+                        returnKeyType="done"
                         secureTextEntry={!showPassword}
+                        spellCheck={false}
                         style={styles.input}
+                        testID="login-password"
                         value={password}
                       />
 

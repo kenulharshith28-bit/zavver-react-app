@@ -62,7 +62,7 @@ function JobCard({
   onOpen: () => void;
 }) {
   const purple = job.type === "Re-Clean";
-  const readOnly = job.status === "Completed" || job.status === "Incomplete";
+  const readOnly = job.status === "Completed";
 
   return (
     <View
@@ -133,7 +133,7 @@ function JobCard({
           onPress={onOpen}
           style={styles.viewButton}
         >
-          <Text style={styles.viewText}>{readOnly ? "View History" : "View"}</Text>
+          <Text style={styles.viewText}>{readOnly ? "View History" : "View Job"}</Text>
           <Ionicons
             color={colors.surface}
             name="chevron-forward"
@@ -154,6 +154,22 @@ export default function JobsScreen() {
   const [error, setError] = useState("");
 
   const jobs = data?.jobs ?? [];
+
+  const visibleJobs = useMemo(
+    () =>
+      jobs
+        .filter(
+          (job) =>
+            job.status !==
+            "Completed",
+        )
+        .sort(
+          (a, b) =>
+            a.date.localeCompare(b.date) ||
+            a.startTime.localeCompare(b.startTime),
+        ),
+    [jobs],
+  );
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -186,7 +202,7 @@ export default function JobsScreen() {
 
   function openJob(job: DatabaseJob) {
     if (
-      (job.status === "Completed" || job.status === "Incomplete") &&
+      job.status === "Completed" &&
       job.reviewId
     ) {
       router.push({
@@ -203,6 +219,8 @@ export default function JobsScreen() {
       params: {
         jobId: job.projectId,
         occurrenceId: job.occurrenceId,
+        reviewId:
+          job.reviewId ?? "",
       },
     });
   }
@@ -294,7 +312,7 @@ export default function JobsScreen() {
 
       <View style={styles.sectionHeading}>
         <Text style={styles.sectionTitle}>Assigned Jobs</Text>
-        <Text style={styles.sectionCount}>{jobs.length} {jobs.length === 1 ? "Job" : "Jobs"}</Text>
+        <Text style={styles.sectionCount}>{visibleJobs.length} {visibleJobs.length === 1 ? "Job" : "Jobs"}</Text>
       </View>
 
       {loading ? <LoadingState label="Loading jobs..." /> : null}
@@ -304,19 +322,19 @@ export default function JobsScreen() {
           onRetry={() => void load()}
         />
       ) : null}
-      {!loading && !error && jobs.length === 0 ? (
+      {!loading && !error && visibleJobs.length === 0 ? (
         <View style={styles.noJobsCard}>
           <Ionicons
             color="#9aa6b8"
             name="calendar-outline"
             size={30}
           />
-          <Text style={styles.noJobsTitle}>No jobs on this date</Text>
-          <Text style={styles.noJobsText}>Select another date from the calendar.</Text>
+          <Text style={styles.noJobsTitle}>No assigned jobs</Text>
+          <Text style={styles.noJobsText}>Completed jobs appear in History.</Text>
         </View>
       ) : null}
       {!loading && !error
-        ? jobs.map((job) => (
+        ? visibleJobs.map((job) => (
             <JobCard
               job={job}
               key={`${job.projectId}-${job.occurrenceId}`}

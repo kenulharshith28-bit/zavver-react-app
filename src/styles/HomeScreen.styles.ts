@@ -4,9 +4,16 @@ import { colors, shadows } from "./zavverTheme";
 
 export const styles = StyleSheet.create({
   headerActions: {
+    zIndex: 30,
+    minWidth: 88,
     flexDirection: "row",
     alignItems: "center",
+    justifyContent: "flex-end",
     gap: 7,
+  },
+  headerMenuAnchor: {
+    position: "relative",
+    zIndex: 40,
   },
   roundButton: {
     width: 40,
@@ -30,10 +37,11 @@ export const styles = StyleSheet.create({
   },
   moreMenu: {
     position: "absolute",
-    zIndex: 50,
+    zIndex: 80,
+    elevation: 12,
     right: 0,
     top: 47,
-    width: 150,
+    width: 138,
     padding: 6,
     borderRadius: 12,
     borderWidth: 1,
@@ -138,29 +146,32 @@ export const styles = StyleSheet.create({
     fontSize: 10,
     lineHeight: 15,
   },
-  viewJobButton: {
-    position: "relative",
-    minHeight: 44,
+  jobActionButton: {
+    minHeight: 50,
+    flexDirection: "row",
     alignItems: "center",
-    justifyContent: "center",
-    marginTop: 13,
+    justifyContent: "space-between",
+    marginTop: 16,
     borderRadius: 14,
     backgroundColor: colors.surface,
+    paddingHorizontal: 18,
+    paddingVertical: 15,
   },
-  viewJobText: {
-    color: colors.dark,
-    fontSize: 12,
-    fontWeight: "900",
+  resumeJobButton: {
+    backgroundColor: "#00A99D",
   },
-  viewJobArrow: {
-    position: "absolute",
-    right: 7,
-    width: 30,
-    height: 30,
+  jobActionContent: {
+    flexDirection: "row",
     alignItems: "center",
-    justifyContent: "center",
-    borderRadius: 15,
-    backgroundColor: colors.navy,
+    gap: 10,
+  },
+  jobActionText: {
+    color: "#263875",
+    fontSize: 15,
+    fontWeight: "800",
+  },
+  resumeJobText: {
+    color: colors.surface,
   },
   compactCard: {
     position: "relative",

@@ -1,0 +1,13 @@
+MOCKED RPC SAVE ATTEMPT — not a live Supabase or iPhone test.
+["[ZONE RPC REQUEST]",{"reviewId":"active-review","eventType":"zone_exit","eventKey":"v1:1792061201296:outside"}]
+["[ZONE RPC RESPONSE]",{"success":true,"logId":"b19e86ea-b646-4b95-852c-48ee76f610d6","eventType":"zone_exit"}]
+["[ZONE EVENT SAVED]",{"reviewId":"active-review","eventType":"zone_exit","logId":"b19e86ea-b646-4b95-852c-48ee76f610d6","eventKey":"v1:1792061201296:outside"}]
+
+IPHONE FRACTIONAL TIMESTAMP REPLAY — controlled clock, mocked Supabase; no live insert.
+{"timestamp":1792060763933.834,"assessment":"inside","distanceMetres":4.509803383535213,"accuracyMetres":5}
+["[ZONE LOGGER STATE]",{"enabled":true,"hasToken":true,"reviewId":"current-active-review","latitude":7.404788395244838,"longitude":80.61266954604795,"accuracy":5,"assessmentState":"inside","timestamp":1792060763933.834,"reason":"initializing outbox"}]
+["[ZONE TRANSITION DETECTED]",{"state":"inside","timestamp":1792060763933.834,"pending":1}]
+["[ZONE LOGGER STATE]",{"enabled":true,"hasToken":true,"reviewId":"current-active-review","latitude":7.404788395244838,"longitude":80.61266954604795,"accuracy":5,"assessmentState":"inside","timestamp":1792060763933.834,"reason":"ready","queue":{"confirmed":null,"pending":1,"blocked":false,"saving":false}}]
+["[ZONE RPC REQUEST]",{"reviewId":"current-active-review","eventType":"zone_enter","eventKey":"v1:1792060763933.834:inside"}]
+["[ZONE RPC RESPONSE]",{"success":true,"logId":"b19e86ea-b646-4b95-852c-48ee76f610d6","eventType":"zone_enter"}]
+["[ZONE EVENT SAVED]",{"reviewId":"current-active-review","eventType":"zone_enter","logId":"b19e86ea-b646-4b95-852c-48ee76f610d6","eventKey":"v1:1792060763933.834:inside"}]

@@ -1,3 +1,6 @@
+import { decode } from "base64-arraybuffer";
+import * as FileSystem from "expo-file-system/legacy";
+
 import { supabase } from "../lib/supabase";
 import { clearCurrentSession, getMobileSessionToken } from "../utils/currentUser";
 import type {
@@ -34,6 +37,10 @@ async function requireToken() {
 }
 
 async function callInspectionFunction<T>(payload: Record<string, unknown>): Promise<T> {
+  const action = String(payload.action ?? "unknown");
+
+  console.log("[Inspection] Calling:", action);
+
   const { data, error } = await supabase.functions.invoke(FUNCTION_NAME, {
     body: {
       ...payload,
@@ -42,23 +49,65 @@ async function callInspectionFunction<T>(payload: Record<string, unknown>): Prom
   });
 
   if (error) {
-    const message = error.message || "Unable to complete the inspection request.";
+    let message = error.message || "Inspection request failed.";
 
-    if (/mobile session|session has expired/i.test(message)) {
-      void clearCurrentSession();
+    const context = (error as { context?: unknown }).context as {
+      status?: number;
+      text?: () => Promise<string>;
+      json?: () => Promise<unknown>;
+    } | undefined;
+
+    let responseBody = "";
+
+    try {
+      if (typeof context?.text === "function") {
+        responseBody = await context.text();
+      } else if (typeof context?.json === "function") {
+        responseBody = JSON.stringify(await context.json());
+      }
+    } catch (readError) {
+      console.warn("[Inspection] Could not read error response", readError);
     }
 
-    throw new Error(message);
+    try {
+      const parsed = JSON.parse(responseBody);
+
+      if (typeof parsed.message === "string") {
+        message = parsed.message;
+      } else if (typeof parsed.error === "string") {
+        message = parsed.error;
+      }
+    } catch {
+      if (responseBody) message = responseBody;
+    }
+
+    console.error("[INSPECTION REAL ERROR]", {
+      action,
+      status: context?.status,
+      message,
+      responseBody,
+    });
+
+    if (/mobile session|session has expired/i.test(message)) {
+      await clearCurrentSession();
+    }
+
+    throw new Error(`${action} failed: ${message}`);
   }
 
   const response = data as FunctionResponse<T> | undefined;
 
   if (!response?.success) {
-    throw new Error(response?.message ?? "Unable to complete the inspection request.");
+    throw new Error(
+      `${action} failed: ${
+        response?.message ??
+        "Inspection request was unsuccessful."
+      }`,
+    );
   }
 
   if (response.data === undefined) {
-    throw new Error("Inspection service did not return the requested data.");
+    throw new Error("Inspection service returned no data.");
   }
 
   return response.data;
@@ -112,22 +161,79 @@ export async function uploadInspectionPhoto(
   inspectionType: InspectionType,
   file: NativeUploadFile,
 ): Promise<InspectionMedia> {
-  const ticket = await createUploadTicket(reviewId, inspectionType, file);
-  const response = await fetch(file.uri);
-  const blob = await response.blob();
+  try {
+    console.log("Starting image upload...");
 
-  const { error } = await supabase.storage
-    .from(ticket.bucket || BUCKET_NAME)
-    .uploadToSignedUrl(ticket.path, ticket.token, blob, {
-      contentType: file.type,
-      cacheControl: "3600",
+    if (!file.uri) {
+      throw new Error("Image URI is missing.");
+    }
+
+    console.log("Selected image:", file.uri);
+
+    const ticket = await createUploadTicket(reviewId, inspectionType, file);
+
+    console.log("Upload ticket received:", {
+      bucket: ticket.bucket,
+      path: ticket.path,
     });
 
-  if (error) {
-    throw new Error("Unable to upload the selected photo.");
-  }
+    const base64 = await FileSystem.readAsStringAsync(file.uri, {
+      encoding: FileSystem.EncodingType.Base64,
+    });
 
-  return finalizeUpload(reviewId, inspectionType, ticket, file);
+    if (!base64) {
+      throw new Error("Unable to read image.");
+    }
+
+    console.log("Image successfully converted.");
+
+    const arrayBuffer = decode(base64);
+
+    console.log("Image size:", arrayBuffer.byteLength);
+
+    const bucket = ticket.bucket || BUCKET_NAME;
+
+    const {
+      data,
+      error: uploadError,
+    } = await supabase.storage
+      .from(bucket)
+      .uploadToSignedUrl(ticket.path, ticket.token, arrayBuffer, {
+        contentType: file.type || "image/jpeg",
+        cacheControl: "3600",
+      });
+
+    if (uploadError) {
+      console.error("SUPABASE STORAGE UPLOAD ERROR:", {
+        message: uploadError.message,
+        statusCode:
+          "statusCode" in uploadError
+            ? uploadError.statusCode
+            : undefined,
+        bucket,
+        path: ticket.path,
+      });
+
+      throw new Error(`Image upload failed: ${uploadError.message}`);
+    }
+
+    console.log("Image uploaded to Storage:", data);
+
+    const savedMedia = await finalizeUpload(
+      reviewId,
+      inspectionType,
+      ticket,
+      file,
+    );
+
+    console.log("Image saved in database:", savedMedia);
+
+    return savedMedia;
+  } catch (error) {
+    console.error("INSPECTION IMAGE UPLOAD FAILED:", error);
+
+    throw error;
+  }
 }
 
 export async function deleteInspectionPhoto(

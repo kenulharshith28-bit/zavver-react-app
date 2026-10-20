@@ -24,6 +24,9 @@ type HeaderProps = {
   subtitle?: string;
   showBack?: boolean;
   right?: ReactNode;
+  titleInsetRight?: number;
+  headingRight?: ReactNode;
+  subtitlePill?: boolean;
   onBack?: () => void;
 };
 
@@ -68,6 +71,9 @@ export function AppHeader({
   subtitle,
   showBack,
   right,
+  titleInsetRight,
+  headingRight,
+  subtitlePill = false,
   onBack,
 }: HeaderProps) {
   const router = useRouter();
@@ -125,11 +131,38 @@ export function AppHeader({
         </View>
       </View>
 
-      <View style={styles.heading}>
-        <Text style={styles.headingTitle}>{title}</Text>
-        {subtitle ? (
-          <Text style={styles.headingSubtitle}>{subtitle}</Text>
-        ) : null}
+      <View
+        style={[
+          styles.heading,
+          titleInsetRight ? { paddingRight: titleInsetRight } : null,
+        ]}
+      >
+        {headingRight || subtitlePill ? (
+          <View style={styles.headingRow}>
+            <View style={styles.headingMain}>
+              <Text
+                ellipsizeMode="tail"
+                numberOfLines={2}
+                style={[styles.headingTitle, styles.headingTitleCompact]}
+              >
+                {title}
+              </Text>
+              {subtitle ? (
+                <Text style={subtitlePill ? styles.headingSubtitlePill : styles.headingSubtitle}>
+                  {subtitle}
+                </Text>
+              ) : null}
+            </View>
+            {headingRight ? <View style={styles.headingStatus}>{headingRight}</View> : null}
+          </View>
+        ) : (
+          <>
+            <Text ellipsizeMode="tail" numberOfLines={1} style={styles.headingTitle}>
+              {title}
+            </Text>
+            {subtitle ? <Text style={styles.headingSubtitle}>{subtitle}</Text> : null}
+          </>
+        )}
       </View>
     </LinearGradient>
   );
@@ -191,6 +224,8 @@ export function ZevversScreen({
   subtitle,
   showBack,
   right,
+  headingRight,
+  subtitlePill,
   onBack,
   scroll = true,
   bottomNav = false,
@@ -204,6 +239,8 @@ export function ZevversScreen({
         showBack={showBack}
         subtitle={subtitle}
         title={title}
+        headingRight={headingRight}
+        subtitlePill={subtitlePill}
       />
       {scroll ? (
         <ScrollView

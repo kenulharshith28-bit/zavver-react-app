@@ -3,6 +3,7 @@ import { getMobileSessionToken } from "../utils/currentUser";
 import type { GPSFix } from "./gpsService";
 
 export type ZoneEventType = "zone_enter" | "zone_exit";
+export type ConfirmedZoneState = "inside" | "outside";
 
 type LogZoneEventInput = {
   token: string;
@@ -14,47 +15,115 @@ type LogZoneEventInput = {
   note?: string;
 };
 
-export async function logZoneEvent(input: LogZoneEventInput) {
-  const {
-    token,
-    reviewId,
-    eventType,
-    latitude,
-    longitude,
-    insideZone,
-    note = "",
-  } = input;
+export class ZoneEventError extends Error {
+  constructor(message: string, public readonly retryable = false) {
+    super(message);
+    this.name = "ZoneEventError";
+  }
+}
 
+// Stable across retries/restarts. The backend scopes this to review and staff.
+export function zoneEventKey(state: ConfirmedZoneState, fix: GPSFix) {
+  return `v1:${fix.timestamp}:${state}`;
+}
+
+export async function supportsZoneEventRetries(): Promise<boolean> {
+  try {
+    const { data, error } = await supabase.rpc("mobile_zone_event_capabilities");
+    // The first wrapper accepted integer keys only. Decimal GPS times require
+    // the follow-up migration before a lost reply can safely be replayed.
+    return !error && data?.idempotency_version === 1 && data?.fractional_timestamps === true;
+  } catch {
+    // Older deployments can save once, but cannot safely retry a lost reply.
+    return false;
+  }
+}
+
+export async function logZoneEvent(input: LogZoneEventInput) {
   const { data, error } = await supabase.rpc("mobile_log_zone_event", {
-    p_token: token,
-    p_review_id: reviewId,
-    p_event_type: eventType,
-    p_latitude: latitude,
-    p_longitude: longitude,
-    p_inside_zone: insideZone,
-    p_note: note,
+    p_token: input.token,
+    p_review_id: input.reviewId,
+    p_event_type: input.eventType,
+    p_latitude: input.latitude,
+    p_longitude: input.longitude,
+    p_inside_zone: input.insideZone,
+    p_note: input.note ?? "",
   });
 
   if (error) {
-    console.error("Failed to save zone event:", error);
+    // Temporary SQL diagnostic: remove after the missing-column error is fixed.
+    // PostgreSQL details can echo arguments; redact known credentials first.
+    const redact = (value: string | null | undefined) => {
+      let text = value;
+      for (const secret of [input.token, process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY]) {
+        if (secret && text) text = text.split(secret).join("[REDACTED]");
+      }
+      return text;
+    };
+    console.error("[ZONE SQL ERROR]", {
+      code: error.code,
+      message: redact(error.message),
+      details: redact(error.details),
+      hint: redact(error.hint),
+    });
     throw error;
   }
-
-  return data;
+  if (data?.success !== true || typeof data?.log_id !== "string" || !data.log_id) {
+    throw new ZoneEventError("Supabase did not confirm success and log_id. Check the deployed zone-event contract.");
+  }
+  if (data.event_type != null && data.event_type !== input.eventType) {
+    throw new ZoneEventError("Supabase confirmed a different zone event type.");
+  }
+  return data as { success: true; log_id: string; event_type?: ZoneEventType };
 }
 
-/** Server validates session, project and coordinates before logging a transition. */
+/** Resend the queued, originally fresh observation; never reclassify it. */
 export async function logZoneTransition(
-  reviewId: string, state: "inside" | "outside", fix: GPSFix,
+  reviewId: string,
+  state: ConfirmedZoneState,
+  fix: GPSFix,
+  retrySafe?: boolean,
 ): Promise<boolean> {
-  const token = await getMobileSessionToken();
-  if (!token) throw new Error("Session expired.");
-  const { data, error } = await supabase.rpc("mobile_log_zone_transition_gps", {
-    p_token: token, p_review_id: reviewId, p_event_type: state === "inside" ? "zone_enter" : "zone_exit",
-    p_latitude: fix.latitude, p_longitude: fix.longitude,
-    p_accuracy_m: fix.accuracyMetres, p_observed_at: new Date(fix.timestamp).toISOString(),
-  });
-  if (error) throw error;
-  if (data?.success !== true) throw new Error(data?.message ?? "Could not log GPS event.");
-  return Boolean(data?.logged);
+  const eventType = state === "inside" ? "zone_enter" : "zone_exit";
+  const eventKey = zoneEventKey(state, fix);
+  console.log("[ZONE RPC REQUEST]", { reviewId, eventType, eventKey });
+
+  let canRetry = false;
+  try {
+    const token = await getMobileSessionToken();
+    if (!token) throw new ZoneEventError("Mobile session expired. Please login again.");
+    if (!reviewId || !Number.isFinite(fix.latitude) || Math.abs(fix.latitude) > 90 ||
+        !Number.isFinite(fix.longitude) || Math.abs(fix.longitude) > 180 ||
+        !Number.isFinite(fix.accuracyMetres) || fix.accuracyMetres < 0 ||
+        !Number.isFinite(fix.timestamp) || fix.timestamp <= 0 || fix.timestamp > Number.MAX_SAFE_INTEGER) {
+      throw new ZoneEventError("A valid review and real GPS observation are required.");
+    }
+    canRetry = retrySafe ?? await supportsZoneEventRetries();
+    const data = await logZoneEvent({
+      token,
+      reviewId,
+      eventType,
+      latitude: fix.latitude,
+      longitude: fix.longitude,
+      insideZone: state === "inside",
+      note: `GPS accuracy: +/-${Math.round(fix.accuracyMetres)}m; zone_event_key=${eventKey}`,
+    });
+    console.log("[ZONE RPC RESPONSE]", { success: data.success, logId: data.log_id, eventType });
+    console.log("[ZONE EVENT SAVED]", { reviewId, eventType, logId: data.log_id, eventKey });
+    return true;
+  } catch (caught) {
+    // Never print raw server details/hints, request objects, or authentication data.
+    const rawCode = typeof caught === "object" && caught != null && "code" in caught
+      ? String(caught.code ?? "") : "";
+    const code = rawCode || undefined;
+    const permanent = caught instanceof ZoneEventError ||
+      (code != null && !/^(08|40|53|57|PGRST000|PGRST001|PGRST002|PGRST003)/.test(code));
+    const message = caught instanceof ZoneEventError ? caught.message
+      : permanent ? "Zone event rejected. Check your session and Timesheet access."
+      : canRetry ? "Zone event could not be confirmed. Retrying the same observation."
+      : "Zone event could not be confirmed. Automatic retry paused until the idempotency migration is deployed.";
+    console.log("[ZONE RPC RESPONSE]", { success: false, code });
+    console.error("[ZONE EVENT FAILED]", { reviewId, eventType, code, message, retryable: canRetry && !permanent });
+    throw new ZoneEventError(message, canRetry && !permanent);
+  }
 }

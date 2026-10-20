@@ -64,6 +64,27 @@ function CurrentJobCard({
   job: HomeJob;
   onOpen: () => void;
 }) {
+  const isInProgress =
+    job.status === "active";
+  const isCompleted =
+    job.status === "completed";
+  const actionLabel =
+    isInProgress
+      ? "Resume Job"
+      : isCompleted
+        ? "View History"
+        : "View Job";
+  const actionIcon =
+    isInProgress
+      ? "play"
+      : isCompleted
+        ? "time-outline"
+        : "eye-outline";
+  const actionColor =
+    isInProgress
+      ? "#FFFFFF"
+      : "#263875";
+
   return (
     <LinearGradient
       colors={[
@@ -116,16 +137,31 @@ function CurrentJobCard({
       <Pressable
         accessibilityRole="button"
         onPress={onOpen}
-        style={styles.viewJobButton}
+        style={[
+          styles.jobActionButton,
+          isInProgress && styles.resumeJobButton,
+        ]}
       >
-        <Text style={styles.viewJobText}>View Job</Text>
-        <View style={styles.viewJobArrow}>
+        <View style={styles.jobActionContent}>
           <Ionicons
-            color="#ffffff"
-            name="chevron-forward"
-            size={14}
+            color={actionColor}
+            name={actionIcon}
+            size={18}
           />
+          <Text
+            style={[
+              styles.jobActionText,
+              isInProgress && styles.resumeJobText,
+            ]}
+          >
+            {actionLabel}
+          </Text>
         </View>
+        <Ionicons
+          color={actionColor}
+          name="chevron-forward"
+          size={20}
+        />
       </Pressable>
     </LinearGradient>
   );
@@ -303,11 +339,39 @@ export default function HomeScreen() {
   }
 
   function openJob(job: HomeJob) {
+    if (job.status === "active") {
+      router.push({
+        pathname: "/jobs/[jobId]/timesheet",
+        params: {
+          jobId: job.projectId,
+          occurrenceId: job.occurrenceId,
+          reviewId:
+            job.reviewId ?? "",
+        },
+      });
+      return;
+    }
+
+    if (
+      job.status === "completed" &&
+      job.reviewId
+    ) {
+      router.push({
+        pathname: "/history/[reviewId]",
+        params: {
+          reviewId: job.reviewId,
+        },
+      });
+      return;
+    }
+
     router.push({
       pathname: "/jobs/[jobId]",
       params: {
         jobId: job.projectId,
         occurrenceId: job.occurrenceId,
+        reviewId:
+          job.reviewId ?? "",
       },
     });
   }
@@ -325,7 +389,7 @@ export default function HomeScreen() {
         />
         <View style={styles.notificationDot} />
       </Pressable>
-      <View>
+      <View style={styles.headerMenuAnchor}>
         <Pressable
           accessibilityRole="button"
           onPress={() => setMenuOpen((current) => !current)}
@@ -362,6 +426,7 @@ export default function HomeScreen() {
       bottomNav
       right={headerRight}
       subtitle={data ? `${data.staff.role} | ${formatHomeDate()}` : formatHomeDate()}
+      titleInsetRight={menuOpen ? 154 : undefined}
       title={data ? `Good Morning, ${data.staff.name ?? "Staff"}` : "Home"}
     >
       {loading ? <LoadingState label="Loading Home..." /> : null}
