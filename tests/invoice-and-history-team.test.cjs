@@ -22,6 +22,7 @@ test('invoice rejects mixed workers, duplicate reviews, invalid hours/rates, and
   assert.throws(()=>invoice.createInvoiceDocument([]),/Select at least/);
   assert.throws(()=>invoice.createInvoiceDocument([row(),row({reviewId:'two',workerId:'worker-two'})]),/only one worker/);
   assert.throws(()=>invoice.createInvoiceDocument([row(),row()]),/duplicate/);
+  assert.throws(()=>invoice.createInvoiceDocument([row({status:'incomplete'})]),/Only completed jobs/);
   for(const overrides of [{workedHours:NaN},{hourlyRate:-1},{approvedHours:Infinity},{date:'unknown'},{workerName:''}]){
     assert.throws(()=>invoice.createInvoiceDocument([row(overrides)]));
   }

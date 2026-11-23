@@ -110,7 +110,7 @@ function JobCard({
             name="time-outline"
             size={15}
           />{" "}
-          {job.startTime} - {job.endTime}
+          {job.isAnyTime ? "Any Time" : `${job.startTime} - ${job.endTime}`}
         </Text>
         <Text
           numberOfLines={2}

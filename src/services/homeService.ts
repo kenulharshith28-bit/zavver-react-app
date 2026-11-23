@@ -25,6 +25,7 @@ export async function getHomeData(token: string): Promise<HomeData> {
     date: job.date,
     startTime: job.startTime,
     endTime: job.endTime,
+    isAnyTime: job.isAnyTime === true,
     status: job.completedReviewId ? "completed" : job.activeReviewId ? "active" : "pending",
     projectRole: job.isProjectSupervisor ? "Supervisor" : "Cleaner",
     isProjectSupervisor: job.isProjectSupervisor,

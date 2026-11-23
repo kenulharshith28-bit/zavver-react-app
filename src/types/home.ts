@@ -53,6 +53,8 @@ export type HomeJob = {
 
   endTime: string;
 
+  isAnyTime: boolean;
+
   status:
     | "pending"
     | "active"

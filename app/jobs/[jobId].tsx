@@ -14,6 +14,7 @@ import {
   ZevversScreen,
 } from "../../src/components/ZevversChrome";
 import ProjectTaskChecklist from "../../src/components/ProjectTaskChecklist";
+import { PropertyConditionCard } from "../../src/components/PropertyConditionCard";
 import {
   assessWorkZone,
   distanceMetres as calculateDistanceMetres,
@@ -93,57 +94,12 @@ function numberOrNull(value: number | null | undefined) {
   return numberValue != null && Number.isFinite(numberValue) ? numberValue : null;
 }
 
-function formatCoordinate(value: number | null) {
-  return value == null ? "-" : value.toFixed(6);
-}
-
 function formatMetres(value: number | null) {
   return value == null ? "-" : `${Math.round(value)} m`;
 }
 
 function formatAccuracy(value: number | null) {
   return value == null || !Number.isFinite(value) ? "-" : `+/-${Math.round(value)} m`;
-}
-
-function formatGPSDate(value: number | null) {
-  if (!value) {
-    return "-";
-  }
-
-  return new Date(value).toLocaleTimeString("en-AU", {
-    hour: "numeric",
-    minute: "2-digit",
-    second: "2-digit",
-    hour12: true,
-  });
-}
-
-function trackingLabel(value: LiveGPSDetails["tracking"]) {
-  if (value === "requesting") {
-    return "Requesting";
-  }
-
-  if (value === "live") {
-    return "Live";
-  }
-
-  if (value === "error") {
-    return "Error";
-  }
-
-  return "Idle";
-}
-
-function zoneStatusLabel(value: LiveGPSDetails["insideZone"]) {
-  if (value === true) {
-    return "Inside";
-  }
-
-  if (value === false) {
-    return "Outside";
-  }
-
-  return "Uncertain";
 }
 
 function initialGPSDetails(): LiveGPSDetails {
@@ -512,7 +468,7 @@ export default function JobDetailsScreen() {
           <Card style={styles.infoGrid}>
             {[
               ["Date", formatDate(details.occurrence.date), "calendar-outline"],
-              ["Start Time", formatTime(details.occurrence.startTime), "time-outline"],
+              ["Start Time", details.occurrence.isAnyTime ? "Any Time" : formatTime(details.occurrence.startTime), "time-outline"],
               ["Location", details.project.address, "location-outline"],
               ["Hours Assigned", duration, "hourglass-outline"],
             ].map(([label, value, icon]) => (
@@ -586,65 +542,10 @@ export default function JobDetailsScreen() {
               </View>
             </View>
             <View style={styles.gpsDetailsGrid}>
-              {[
-                {
-                  label: "Your Latitude",
-                  value: formatCoordinate(displayedGPSDetails.latitude),
-                },
-                {
-                  label: "Your Longitude",
-                  value: formatCoordinate(displayedGPSDetails.longitude),
-                },
-                {
-                  label: "Site Latitude",
-                  value: formatCoordinate(displayedGPSDetails.siteLatitude),
-                },
-                {
-                  label: "Site Longitude",
-                  value: formatCoordinate(displayedGPSDetails.siteLongitude),
-                },
-                {
-                  label: "Distance",
-                  value: formatMetres(displayedGPSDetails.distanceMetres),
-                },
-                {
-                  label: "Accuracy",
-                  value: formatAccuracy(displayedGPSDetails.accuracyMetres),
-                },
-                {
-                  label: "Allowed Radius",
-                  value: formatMetres(displayedGPSDetails.allowedRadiusMetres),
-                },
-                {
-                  label: "Last Updated",
-                  value: formatGPSDate(displayedGPSDetails.updatedAt),
-                },
-                {
-                  label: "Tracking",
-                  value: trackingLabel(displayedGPSDetails.tracking),
-                },
-                {
-                  label: "Zone Status",
-                  value: zoneStatusLabel(displayedGPSDetails.insideZone),
-                },
-              ].map((item) => (
-                <View
-                  key={item.label}
-                  style={styles.gpsRow}
-                >
-                  <Text style={styles.gpsLabel}>{item.label}</Text>
-                  <Text style={styles.gpsValue}>{item.value}</Text>
-                </View>
-              ))}
-              <View style={styles.trackingRow}>
-                <View
-                  style={[
-                    styles.liveDot,
-                    displayedGPSDetails.tracking !== "live" && styles.liveDotIdle,
-                  ]}
-                />
-                <Text style={styles.trackingText}>
-                  {displayedGPSDetails.tracking === "live" ? "Live GPS tracking" : "GPS tracking idle"}
+              <View style={styles.gpsRow}>
+                <Text style={styles.gpsLabel}>Distance</Text>
+                <Text style={styles.gpsValue}>
+                  {formatMetres(displayedGPSDetails.distanceMetres)}
                 </Text>
               </View>
             </View>
@@ -679,6 +580,12 @@ export default function JobDetailsScreen() {
               <Text style={styles.openTimesheetText}>View Existing Timesheet</Text>
             </Pressable>
           </LinearGradient>
+
+          <PropertyConditionCard
+            key={details.project.id}
+            projectId={details.project.id}
+            remarks={details.project.remarks}
+          />
 
           <Card>
             <View style={styles.cardHeading}>
@@ -725,24 +632,6 @@ export default function JobDetailsScreen() {
               tasks={projectTasks}
               updatingTaskId={updatingTaskId}
             />
-          </Card>
-
-          <Card>
-            <View style={styles.cardHeading}>
-              <View style={styles.sectionIcon}>
-                <Ionicons
-                  color={colors.purple}
-                  name="information-circle-outline"
-                  size={18}
-                />
-              </View>
-              <Text style={styles.cardTitle}>Reference / Remarks</Text>
-            </View>
-            <View style={styles.referenceBox}>
-              <Text style={styles.referenceText}>
-                {details.project.remarks || "No project reference has been added."}
-              </Text>
-            </View>
           </Card>
 
           <Modal

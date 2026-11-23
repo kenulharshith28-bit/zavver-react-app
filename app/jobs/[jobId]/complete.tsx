@@ -16,6 +16,7 @@ import {
   finishTimesheet,
   loadTimesheetByReview,
 } from "../../../src/services/timesheetService";
+import { loadInspectionSummaries, type InspectionSummaries } from "../../../src/services/inspectionService";
 import { styles } from "../../../src/styles/CompleteJobScreen.styles";
 import { colors } from "../../../src/styles/zavverTheme";
 import { activityEventLabel } from "../../../src/utils/zoneActivity";
@@ -85,6 +86,7 @@ export default function CompleteJobScreen() {
   const [error, setError] = useState("");
   const [status, setStatus] = useState<TimesheetStatus>("Complete");
   const [securityOpen, setSecurityOpen] = useState(false);
+  const [inspectionSnapshot, setInspectionSnapshot] = useState<InspectionSummaries | null>(null);
   const isProjectSupervisor = data?.isProjectSupervisor === true;
 
   useEffect(() => {
@@ -100,10 +102,14 @@ export default function CompleteJobScreen() {
       try {
         setLoading(true);
         setError("");
+        setInspectionSnapshot(null);
         const result = await loadTimesheetByReview(jobId, occurrenceId, reviewId);
         if (active) {
           setData(result);
           setStatus(result.isProjectSupervisor ? result.review.status ?? "Complete" : "Complete");
+          void loadInspectionSummaries(result.review.id).then((summary) => {
+            if (active) setInspectionSnapshot((current) => current ?? summary);
+          });
         }
       } catch (caught) {
         if (active) {
@@ -144,12 +150,26 @@ export default function CompleteJobScreen() {
       setActionLoading(true);
       setError("");
       if (isProjectSupervisor) {
+        if (status === "Complete") {
+          const summary = await loadInspectionSummaries(reviewId);
+          setInspectionSnapshot(summary);
+          if (!summary.pre || !summary.post) {
+            throw new Error("Unable to verify the inspection photos. Please try again.");
+          }
+          if (!summary.pre.photoCount || !summary.post.photoCount) {
+            throw new Error(
+              "A completed job requires at least one pre-inspection photo and one post-inspection photo.",
+            );
+          }
+        }
+
         await finishTimesheet(reviewId, status);
       } else {
         await endTimesheet(reviewId);
       }
       router.replace("/history");
     } catch (caught) {
+      setSecurityOpen(false);
       setError(caught instanceof Error ? caught.message : "Unable to end your shift.");
     } finally {
       setActionLoading(false);
@@ -239,14 +259,12 @@ export default function CompleteJobScreen() {
 
           <View style={styles.inspectionGrid}>
             {(["pre", "post"] as const).map((type) => {
-              const count =
-                type === "pre"
-                  ? data.review.preInspectionPhotos.length
-                  : data.review.postInspectionPhotos.length;
-              const remarks =
+              const currentInspection = inspectionSnapshot?.[type];
+              const remarks = currentInspection?.remarks ?? (
                 type === "pre"
                   ? data.review.preInspectionRemarks
-                  : data.review.postInspectionRemarks;
+                  : data.review.postInspectionRemarks
+              );
 
               return (
                 <Card key={type} style={styles.inspectionCard}>
@@ -254,7 +272,10 @@ export default function CompleteJobScreen() {
                     <Ionicons color={colors.tealDark} name="camera-outline" size={18} />
                     <Text style={styles.inspectionHeading}>{type === "pre" ? "Pre Inspection" : "Post Inspection"}</Text>
                   </View>
-                  <Text style={styles.inspectionMeta}>{count} photos</Text>
+                  <Text style={styles.inspectionMeta}>
+                    {currentInspection ? `${currentInspection.photoCount} photos` :
+                      inspectionSnapshot ? "Photo count unavailable" : "Checking photos…"}
+                  </Text>
                   <Text style={styles.inspectionRemarks}>{remarks || "No remarks recorded."}</Text>
                 </Card>
               );

@@ -90,7 +90,7 @@ function toInvoiceRecord(job: HistoryJob): InvoiceJobRecord {
     reviewId: job.reviewId,
     id: job.projectCode || job.reviewId,
     type: job.projectType,
-    status: job.status === "Complete" ? "completed" : "incomplete",
+    status: "completed",
     date: job.scheduledDate,
     displayDate: dateLabel(job.scheduledDate),
     projectAddress: job.address,
@@ -130,7 +130,11 @@ export default function CompletedJobsScreen() {
     try {
       const result = await loadJobHistory();
       setJobs(result);
-      setSelectedIds((previous) => new Set(result.filter((job) => previous.has(job.reviewId)).map((job) => job.reviewId)));
+      setSelectedIds((previous) => new Set(
+        result
+          .filter((job) => job.status === "Complete" && previous.has(job.reviewId))
+          .map((job) => job.reviewId),
+      ));
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Unable to load job history.");
     } finally {
@@ -189,7 +193,7 @@ export default function CompletedJobsScreen() {
   ]);
 
   const selectedJobs = useMemo(
-    () => jobs.filter((job) => selectedIds.has(job.reviewId)),
+    () => jobs.filter((job) => job.status === "Complete" && selectedIds.has(job.reviewId)),
     [jobs, selectedIds],
   );
 
@@ -198,13 +202,17 @@ export default function CompletedJobsScreen() {
     [selectedJobs],
   );
 
-  function toggleSelected(jobId: string) {
+  function toggleSelected(job: HistoryJob) {
+    if (job.status !== "Complete") {
+      return;
+    }
+
     setSelectedIds((previous) => {
       const next = new Set(previous);
-      if (next.has(jobId)) {
-        next.delete(jobId);
+      if (next.has(job.reviewId)) {
+        next.delete(job.reviewId);
       } else {
-        next.add(jobId);
+        next.add(job.reviewId);
       }
       return next;
     });
@@ -255,7 +263,11 @@ export default function CompletedJobsScreen() {
           <Pressable
             accessibilityRole="button"
             onPress={() => {
-              setSelectedIds(new Set(filteredJobs.map((job) => job.reviewId)));
+              setSelectedIds(new Set(
+                filteredJobs
+                  .filter((job) => job.status === "Complete")
+                  .map((job) => job.reviewId),
+              ));
               setMenuOpen(false);
             }}
             style={styles.moreMenuItem}
@@ -274,15 +286,16 @@ export default function CompletedJobsScreen() {
             <Ionicons color={colors.danger} name="trash-outline" size={16} />
             <Text style={styles.moreMenuText}>Clear Selection</Text>
           </Pressable>
-          <Pressable
-            accessibilityRole="button"
-            disabled={selectedInvoiceRecords.length === 0}
-            onPress={() => void openInvoice()}
-            style={styles.moreMenuItem}
-          >
-            <Ionicons color={colors.tealDark} name="receipt-outline" size={16} />
-            <Text style={styles.moreMenuText}>Generate Invoice</Text>
-          </Pressable>
+          {selectedInvoiceRecords.length > 0 ? (
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => void openInvoice()}
+              style={styles.moreMenuItem}
+            >
+              <Ionicons color={colors.tealDark} name="receipt-outline" size={16} />
+              <Text style={styles.moreMenuText}>Generate Invoice</Text>
+            </Pressable>
+          ) : null}
         </View>
       ) : null}
     </View>
@@ -422,20 +435,22 @@ export default function CompletedJobsScreen() {
               status === "incomplete" && styles.jobCardIncomplete,
             ]}
           >
-            <Pressable
-              accessibilityRole="button"
-              onPress={() => toggleSelected(job.reviewId)}
-              style={[
-                styles.selectBox,
-                selected && styles.selectBoxSelected,
-              ]}
-            >
-              <Ionicons
-                color={selected ? colors.surface : colors.navy}
-                name={selected ? "checkmark" : "square-outline"}
-                size={16}
-              />
-            </Pressable>
+            {status === "completed" ? (
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => toggleSelected(job)}
+                style={[
+                  styles.selectBox,
+                  selected && styles.selectBoxSelected,
+                ]}
+              >
+                <Ionicons
+                  color={selected ? colors.surface : colors.navy}
+                  name={selected ? "checkmark" : "square-outline"}
+                  size={16}
+                />
+              </Pressable>
+            ) : null}
             <Pressable
               accessibilityRole="button"
               onPress={() => router.push({

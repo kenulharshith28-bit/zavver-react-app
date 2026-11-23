@@ -16,6 +16,7 @@ export async function getJobsForUser(token: string): Promise<JobsPageData> {
       date: job.date,
       startTime: job.startTime,
       endTime: job.endTime,
+      isAnyTime: job.isAnyTime === true,
       address: job.address ?? job.location ?? "Address unavailable",
       status: job.activeReviewId ? "In Progress" : job.incompleteReviewId ? "Incomplete" : "Scheduled",
       projectRole: job.isProjectSupervisor ? "Supervisor" : "Cleaner",

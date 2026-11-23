@@ -39,6 +39,8 @@ export type DatabaseJob = {
 
   endTime: string;
 
+  isAnyTime: boolean;
+
   address: string;
 
   status:

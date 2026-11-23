@@ -63,3 +63,23 @@ test('Job Details still rejects missing projects and mismatched scheduled occurr
   await assert.rejects(harness({error: {code: 'P0001', message: 'Unable to load project details.'}}).get(), /Unable to load project details/);
   await assert.rejects(harness({data: {occurrence: {id: 'other'}}}).get(), /Unable to load the scheduled job/);
 });
+
+test('property condition accepts photo and video URLs and uses the active mobile session', async () => {
+  const calls = [];
+  const {load} = createLoader({
+    '../utils/currentUser': {getMobileSessionToken: async () => 'mobile-token'},
+    '../lib/supabase': {supabase: {rpc: async (name, args) => {
+      calls.push({name, args});
+      return {data: {success: true, data: {media: [
+        {id: 'photo', mediaType: 'image', filePath: 'https://example.com/photo.jpg'},
+        {id: 'video', mediaType: 'video', filePath: 'https://example.com/video.mp4'},
+        {id: 'ignore', mediaType: 'video', filePath: 'javascript:void(0)'},
+      ]}}, error: null};
+    }}},
+  });
+  const result = await load('src/services/propertyConditionService.ts').loadPropertyCondition('property');
+  assert.deepEqual(calls, [{
+    name: 'mobile_get_project_condition', args: {p_project_id: 'property', p_token: 'mobile-token'},
+  }]);
+  assert.deepEqual(result.media.map(({id, mediaType}) => [id, mediaType]), [['photo', 'photo'], ['video', 'video']]);
+});

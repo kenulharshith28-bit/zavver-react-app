@@ -25,6 +25,11 @@ function completionScreen(isProjectSupervisor, baseRole, options = {}) {
       if (options.reject) throw new Error('Save unavailable');
     },
   };
+  const inspection = {
+    loadInspectionSummaries: async () => options.inspections ?? {
+      pre: {photoCount: 1, remarks: ''}, post: {photoCount: 1, remarks: ''},
+    },
+  };
   const screen = createLoader({
     react: {useEffect: () => {}, useMemo: fn => fn(), useState: () => {
       const position = index++;
@@ -35,6 +40,7 @@ function completionScreen(isProjectSupervisor, baseRole, options = {}) {
     'expo-router': {useLocalSearchParams: () => ({jobId:'project',occurrenceId:'occurrence',reviewId:'review'}),
       useRouter: () => ({replace: path => routes.push(path), back: () => {}})},
     '../components/ZevversChrome': chrome, '../services/timesheetService': service,
+    '../services/inspectionService': inspection,
     '../styles/CompleteJobScreen.styles': {styles:{}}, '../styles/zavverTheme': {colors:{}},
   }).load('app/jobs/[jobId]/complete.tsx').default;
   function render() {
@@ -91,6 +97,44 @@ test('a base Cleaner assigned as project supervisor can select either completion
     await h.confirm();
     assert.deepEqual(h.calls, [['finish','review',selected]]);
   }
+});
+
+test('supervisor completion verifies both photo counts and can still mark a job Incomplete', async () => {
+  const noPre = {pre: {photoCount: 0, remarks: ''}, post: {photoCount: 4, remarks: ''}};
+  for (const inspections of [noPre, {pre: {photoCount: 4, remarks: ''}, post: null}]) {
+    const h = completionScreen(true, 'Cleaner', {inspections});
+    const complete = h.render().nodes.find(node => node.props?.children?.props?.children === 'Complete');
+    assert.ok(complete);
+    complete.props.onPress();
+    await h.confirm();
+    assert.deepEqual(h.calls, []);
+    assert.deepEqual(h.routes, []);
+    assert.match(h.render().nodes.find(node => node.type === 'ErrorState').props.message,
+      /at least one pre-inspection photo|Unable to verify the inspection photos/);
+  }
+  const complete = completionScreen(true, 'Cleaner', {inspections: noPre});
+  await complete.confirm();
+  assert.deepEqual(complete.calls, [['finish', 'review', 'Incomplete']]);
+});
+
+test('inspection summaries count uploaded photos and mark unavailable responses separately', async () => {
+  const calls = [];
+  const {load} = createLoader({
+    'expo-file-system/legacy': {},
+    '../utils/currentUser': {getMobileSessionToken: async () => 'mobile-token'},
+    '../lib/supabase': {supabase: {functions: {invoke: async (name, {body}) => {
+      calls.push([name, body]);
+      return body.inspectionType === 'pre'
+        ? {data: {success: true, data: {photos: [{id: '1'}, {id: '2'}, {id: '3'}, {id: '4'}], remarks: 'Saved'}}, error: null}
+        : {data: null, error: {message: 'Offline'}};
+    }}}},
+  });
+  const {pre, post} = await load('src/services/inspectionService.ts').loadInspectionSummaries('review');
+  assert.deepEqual(pre, {photoCount: 4, remarks: 'Saved'});
+  assert.equal(post, null);
+  assert.deepEqual(calls, ['pre', 'post'].map(inspectionType => [
+    'mobile-inspection-media', {action: 'list', reviewId: 'review', inspectionType, token: 'mobile-token'},
+  ]));
 });
 
 test('ended shifts cannot be submitted again and failed sign-out stays on the review screen', async () => {
@@ -171,10 +215,12 @@ test('Timesheet entry labels match the project role and a signed-out review cann
     '../components/ZevversChrome':chrome,'../components/ProjectTaskChecklist':()=>null,
     '../components/GpsTrackingStatus':()=>null,'../hooks/useZoneActivityLogger':{useZoneActivityLogger:()=>{}},
     '../components/AssignedProjectTeam':{AssignedProjectTeam:'AssignedProjectTeam'},
+    '../components/PropertyConditionCard':{PropertyConditionCard:'PropertyConditionCard'},
     '../hooks/useForegroundClock':{useForegroundClock:()=>Date.now()},
     '../services/backgroundLocationService':{getTrackingStatus:()=>({}),subscribeTrackingStatus:()=>()=>{}},
     '../services/locationServiceHealthService':{getLocationServiceHealthStatus:()=>({reviewId:null}),subscribeLocationServiceHealthStatus:()=>()=>{}},
     '../services/timesheetService':{},'../services/jobDetailsService':{},'../services/projectTasksService':{},
+    '../services/inspectionService':{},
     '../styles/TimesheetScreen.styles':{styles:{}},'../styles/zavverTheme':{colors:{}},'../utils/currentUser':{},
   }).load('app/jobs/[jobId]/timesheet.tsx').default;
   const controls = () => {

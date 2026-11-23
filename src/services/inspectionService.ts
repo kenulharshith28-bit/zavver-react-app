@@ -127,6 +127,21 @@ export async function loadInspection(
   });
 }
 
+type InspectionSummary = { photoCount: number; remarks: string };
+export type InspectionSummaries = Record<InspectionType, InspectionSummary | null>;
+
+export async function loadInspectionSummaries(reviewId: string): Promise<InspectionSummaries> {
+  const [pre, post] = await Promise.allSettled([
+    loadInspection(reviewId, "pre"),
+    loadInspection(reviewId, "post"),
+  ]);
+  const summarize = (result: PromiseSettledResult<InspectionData>) =>
+    result.status === "fulfilled" && Array.isArray(result.value?.photos)
+      ? { photoCount: result.value.photos.length, remarks: result.value.remarks }
+      : null;
+  return { pre: summarize(pre), post: summarize(post) };
+}
+
 /** Completed reviews use history access, independent of current project roles. */
 export async function loadHistoryInspection(
   reviewId: string,

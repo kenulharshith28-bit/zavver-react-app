@@ -34,7 +34,7 @@ function formatJobDate(value: string) {
 }
 
 function jobTime(job: HomeJob) {
-  return `${job.startTime} - ${job.endTime}`;
+  return job.isAnyTime ? "Any Time" : `${job.startTime} - ${job.endTime}`;
 }
 
 function statusLabel(status: HomeJob["status"]) {

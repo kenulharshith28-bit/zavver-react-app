@@ -23,11 +23,13 @@ test('Timesheet expires displayed distance and accuracy even when no new observa
     '../components/ZevversChrome':chrome,'../components/ProjectTaskChecklist':()=>null,
     '../components/GpsTrackingStatus':()=>null,
     '../components/AssignedProjectTeam':{AssignedProjectTeam:'AssignedProjectTeam'},
+    '../components/PropertyConditionCard':{PropertyConditionCard:'PropertyConditionCard'},
     '../hooks/useZoneActivityLogger':{useZoneActivityLogger:()=>{}},
     '../hooks/useForegroundClock':{useForegroundClock:()=>now},
     '../services/backgroundLocationService':{getTrackingStatus:()=>status,subscribeTrackingStatus:()=>()=>{}},
     '../services/locationServiceHealthService':{getLocationServiceHealthStatus:()=>({reviewId:null}),subscribeLocationServiceHealthStatus:()=>()=>{}},
     '../services/timesheetService':{},'../services/jobDetailsService':{},'../services/projectTasksService':{},
+    '../services/inspectionService':{},
     '../styles/TimesheetScreen.styles':{styles:{}},'../styles/zavverTheme':{colors:{}},
     '../utils/currentUser':{},
   });

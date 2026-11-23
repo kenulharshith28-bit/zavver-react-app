@@ -13,6 +13,7 @@ type ScheduledJob = {
   date: string;
   startTime: string;
   endTime: string;
+  isAnyTime: boolean;
   isProjectSupervisor: boolean;
   completedReviewId: string | null;
   activeReviewId: string | null;

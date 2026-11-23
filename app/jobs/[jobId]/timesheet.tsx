@@ -14,6 +14,7 @@ import {
 } from "../../../src/components/ZevversChrome";
 import ProjectTaskChecklist from "../../../src/components/ProjectTaskChecklist";
 import { AssignedProjectTeam } from "../../../src/components/AssignedProjectTeam";
+import { PropertyConditionCard } from "../../../src/components/PropertyConditionCard";
 import { useZoneActivityLogger } from "../../../src/hooks/useZoneActivityLogger";
 import { useForegroundClock } from "../../../src/hooks/useForegroundClock";
 import { getTrackingStatus, subscribeTrackingStatus } from "../../../src/services/backgroundLocationService";
@@ -35,6 +36,7 @@ import {
   startTimesheetBreak,
 } from "../../../src/services/timesheetService";
 import { getScheduledJob } from "../../../src/services/jobDetailsService";
+import { loadInspectionSummaries, type InspectionSummaries } from "../../../src/services/inspectionService";
 import { styles } from "../../../src/styles/TimesheetScreen.styles";
 import { colors } from "../../../src/styles/zavverTheme";
 import type {
@@ -215,6 +217,7 @@ export default function TimesheetScreen() {
   const [tasksError, setTasksError] = useState("");
   const [updatingTaskId, setUpdatingTaskId] = useState<string | null>(null);
   const [workZone, setWorkZone] = useState<WorkZone | null>(null);
+  const [inspectionSnapshot, setInspectionSnapshot] = useState<InspectionSummaries | null>(null);
   const currentTracking = trackingStatus.reviewId === data?.review.id ? trackingStatus : null;
   const trackingEnabled = Boolean(currentTracking?.nativeTaskRunning || currentTracking?.foregroundTracking);
   const liveObservation = liveTrackingObservation(currentTracking);
@@ -266,6 +269,7 @@ export default function TimesheetScreen() {
     setZoneLogError(null);
     setWorkZone(null);
     setSessionToken(null);
+    setInspectionSnapshot(null);
 
     try {
       if (!jobId || !occurrenceId) {
@@ -344,6 +348,18 @@ export default function TimesheetScreen() {
       void load();
     }, [load]),
   );
+
+  const inspectionReviewId = !loading && data?.project.id === jobId && data?.occurrence.id === occurrenceId &&
+    (!reviewId || data?.review.id === reviewId) ? data?.review.id : undefined;
+  useFocusEffect(useCallback(() => {
+    if (!inspectionReviewId) return;
+    let active = true;
+    setInspectionSnapshot(null);
+    void loadInspectionSummaries(inspectionReviewId).then((summary) => {
+      if (active) setInspectionSnapshot(summary);
+    });
+    return () => { active = false; };
+  }, [inspectionReviewId]));
 
   const timesheetActive = Boolean(
     data?.review.id && data.review.signInTime && !data.review.signOutTime &&
@@ -664,6 +680,12 @@ export default function TimesheetScreen() {
             </Text>
           </Card>
 
+          <PropertyConditionCard
+            key={data.project.id}
+            projectId={data.project.id}
+            remarks={data.project.remarks}
+          />
+
           <View style={styles.timeStartedCard}>
             <View style={styles.timeStartedHeader}>
               <Ionicons color="#1E2A5A" name="time-outline" size={14} />
@@ -807,14 +829,12 @@ export default function TimesheetScreen() {
             </View>
             <View style={styles.inspectionGrid}>
               {(["pre", "post"] as const).map((type) => {
-                const count =
-                  type === "pre"
-                    ? data.review.preInspectionPhotos.length
-                    : data.review.postInspectionPhotos.length;
-                const remarks =
+                const currentInspection = inspectionSnapshot?.[type];
+                const remarks = currentInspection?.remarks ?? (
                   type === "pre"
                     ? data.review.preInspectionRemarks
-                    : data.review.postInspectionRemarks;
+                    : data.review.postInspectionRemarks
+                );
 
                 return (
                   <Pressable
@@ -829,7 +849,10 @@ export default function TimesheetScreen() {
                     <Text style={styles.inspectionTitle}>
                       {type === "pre" ? "Pre Inspection" : "Post Inspection"}
                     </Text>
-                    <Text style={styles.inspectionMeta}>{count} photos</Text>
+                    <Text style={styles.inspectionMeta}>
+                      {currentInspection ? `${currentInspection.photoCount} photos` :
+                        inspectionSnapshot ? "Photo count unavailable" : "Checking photos…"}
+                    </Text>
                     <Text numberOfLines={2} style={styles.inspectionRemarks}>
                       {remarks || "No remarks recorded."}
                     </Text>
@@ -876,15 +899,6 @@ export default function TimesheetScreen() {
                 title="No logs recorded yet."
               />
             )}
-          </Card>
-
-          <Card>
-            <View style={styles.sectionHead}>
-              <Text style={styles.sectionTitle}>Reference</Text>
-            </View>
-            <Text style={styles.reference}>
-              {data.project.remarks || "No project reference or remarks have been provided."}
-            </Text>
           </Card>
 
           <GradientButton

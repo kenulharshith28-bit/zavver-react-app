@@ -39,6 +39,10 @@ export function validateInvoiceRecords(records: InvoiceJobRecord[]) {
 
   const keys = new Set<string>();
   for (const row of records) {
+    if (row.status !== "completed") {
+      throw new Error("Only completed jobs can be invoiced. Select completed jobs from History.");
+    }
+
     if (!row.workerName?.trim() || !row.id || !/^\d{4}-\d{2}-\d{2}/.test(row.date) || !Number.isFinite(Date.parse(row.date))) {
       throw new Error("A work record is missing its worker, job reference or date.");
     }
