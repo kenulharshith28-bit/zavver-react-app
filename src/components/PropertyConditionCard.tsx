@@ -33,6 +33,7 @@ export function PropertyConditionCard({
   const [open, setOpen] = useState(false);
   const current = result?.projectId === projectId ? result : null;
   const media = current?.media ?? [];
+  const hasPropertyMedia = media.length > 0;
   const error = current?.error;
   const loading = !current;
 
@@ -57,57 +58,56 @@ export function PropertyConditionCard({
     }
   }
 
-  const preview = media.slice(0, 3);
-
   return (
     <>
       <View style={styles.card}>
         <View style={styles.head}>
           <View style={styles.iconWrap}>
-            <Ionicons color={colors.navy} name="images-outline" size={18} />
+            <Ionicons color="#243875" name="images-outline" size={24} />
           </View>
           <Text style={styles.title}>Property Condition</Text>
-          {media.length > 0 ? <Text style={styles.count}>{media.length}</Text> : null}
+          {hasPropertyMedia ? <Text style={styles.count}>{media.length}</Text> : null}
         </View>
 
         {loading ? <Text style={styles.muted}>Loading property condition...</Text> : null}
         {error ? <Text style={styles.error}>{error}</Text> : null}
 
-        {!loading && !error && media.length === 0 ? (
-          <Text style={styles.muted}>No property condition images or videos have been added.</Text>
-        ) : null}
-
-        {preview.length > 0 ? (
-          <View style={styles.previewRow}>
-            {preview.map((item) =>
-              item.mediaType === "photo" ? (
-                <Image key={item.id} source={{ uri: item.filePath }} style={styles.previewImage} />
-              ) : (
-                <Pressable key={item.id} accessibilityRole="button" accessibilityLabel="Open property condition video"
-                  onPress={() => void openVideo(item.filePath)} style={styles.previewVideo}>
-                  <Ionicons color={colors.surface} name="play" size={20} />
-                </Pressable>
-              ),
-            )}
+        {hasPropertyMedia ? (
+          <>
+            <View style={styles.previewRow}>
+              {media.slice(0, 3).map((item) =>
+                item.mediaType === "photo" ? (
+                  <Image key={item.id} source={{ uri: item.filePath }} style={styles.previewImage} />
+                ) : (
+                  <Pressable key={item.id} accessibilityRole="button" accessibilityLabel="Open property condition video"
+                    onPress={() => void openVideo(item.filePath)} style={styles.previewVideo}>
+                    <Ionicons color={colors.surface} name="play" size={20} />
+                  </Pressable>
+                ),
+              )}
+            </View>
+            <Pressable accessibilityRole="button" onPress={() => setOpen(true)} style={styles.viewButton}>
+              <Text style={styles.viewButtonText}>View Property Condition</Text>
+              <Ionicons color="#243875" name="chevron-forward" size={22} />
+            </Pressable>
+          </>
+        ) : !loading && !error ? (
+          <View style={styles.noPropertyMedia}>
+            <Ionicons color="#8A97B5" name="images-outline" size={30} />
+            <Text style={styles.noPropertyMediaTitle}>No image or video found</Text>
+            <Text style={styles.noPropertyMediaText}>No property condition media has been uploaded.</Text>
           </View>
         ) : null}
 
-        {media.length > 0 ? (
-          <Pressable accessibilityRole="button" onPress={() => setOpen(true)} style={styles.viewButton}>
-            <Text style={styles.viewButtonText}>View Property Condition</Text>
-            <Ionicons color={colors.navy} name="chevron-forward" size={16} />
-          </Pressable>
+        {remarks?.trim() ? (
+          <View style={styles.remarksBox}>
+            <Text style={styles.remarksLabel}>Property Condition Remarks</Text>
+            <Text style={styles.remarksText}>{remarks}</Text>
+          </View>
         ) : null}
-
-        <View style={styles.remarksBox}>
-          <Text style={styles.remarksLabel}>Property Condition Remarks</Text>
-          <Text style={styles.remarksText}>
-            {remarks?.trim() || "No property condition remarks have been added."}
-          </Text>
-        </View>
       </View>
 
-      <Modal animationType="slide" onRequestClose={() => setOpen(false)} transparent visible={open && media.length > 0}>
+      <Modal animationType="slide" onRequestClose={() => setOpen(false)} transparent visible={open && hasPropertyMedia}>
         <View style={styles.overlay}>
           <View style={styles.sheet}>
             <View style={styles.sheetHead}>
@@ -177,6 +177,26 @@ const styles = StyleSheet.create({
   },
   muted: { color: colors.muted, fontSize: 9, lineHeight: 14 },
   error: { color: colors.danger, fontSize: 9, lineHeight: 14 },
+  noPropertyMedia: {
+    minHeight: 130,
+    borderRadius: 18,
+    backgroundColor: "#F4F7FC",
+    alignItems: "center",
+    justifyContent: "center",
+    padding: 20,
+  },
+  noPropertyMediaTitle: {
+    marginTop: 10,
+    fontSize: 15,
+    fontWeight: "700",
+    color: "#243875",
+  },
+  noPropertyMediaText: {
+    marginTop: 4,
+    fontSize: 12,
+    color: "#7F8AA5",
+    textAlign: "center",
+  },
   previewRow: { flexDirection: "row", gap: 8 },
   previewImage: { flex: 1, height: 82, borderRadius: 11, backgroundColor: "#edf2f7" },
   previewVideo: {
