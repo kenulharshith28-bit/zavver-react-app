@@ -18,6 +18,7 @@ import {
   assessWorkZone,
   distanceMetres as calculateDistanceMetres,
   getFreshGPSFix,
+  getVerifiedInsideGPSFix,
   validWorkZone,
   watchGPSFixes,
   type GPSFix,
@@ -27,7 +28,7 @@ import {
 } from "../../src/services/gpsService";
 import { getJobDetails } from "../../src/services/jobDetailsService";
 import {
-  completeProjectTask,
+  setProjectTaskStatus,
   getProjectTasks,
   previewProjectTasks,
 } from "../../src/services/projectTasksService";
@@ -421,15 +422,8 @@ export default function JobDetailsScreen() {
     setStarting(true);
 
     try {
-      if (zone) {
-        const fix = await getFreshGPSFix();
-        const assessment = assessWorkZone(zone, fix);
-        const insideZone = applyGPSFix(fix);
-
-        if (!insideZone) {
-          throw new Error(assessment.message);
-        }
-      }
+      const fix = await getVerifiedInsideGPSFix(zone);
+      applyGPSFix(fix);
 
       router.push({
         pathname: "/jobs/[jobId]/timesheet",
@@ -450,11 +444,10 @@ export default function JobDetailsScreen() {
     }
   }
 
-  async function handleCompleteTask(task: ProjectTask) {
+  async function handleToggleTask(task: ProjectTask) {
     if (
       !details ||
       !reviewId ||
-      task.status === "completed" ||
       updatingTaskId
     ) {
       return;
@@ -463,9 +456,10 @@ export default function JobDetailsScreen() {
     try {
       setUpdatingTaskId(task.id);
 
-      await completeProjectTask(
+      await setProjectTaskStatus(
         task.id,
         reviewId,
+        task.completedByCurrentUser ? "pending" : "completed",
       );
 
       await loadTasks(
@@ -662,19 +656,21 @@ export default function JobDetailsScreen() {
               <Text style={styles.enableLocationText}>Enable Location</Text>
             </Pressable>
             <GradientButton
-              disabled={starting || Boolean(zone && !isInsideRange)}
+              disabled={starting || !zone || !isInsideRange}
               icon="play"
               label={starting ? "VERIFYING GPS..." : "START JOB"}
               onPress={() => void startJob()}
             />
             <Pressable
               accessibilityRole="button"
+              disabled={!reviewId}
               onPress={() =>
                 router.push({
                   pathname: "/jobs/[jobId]/timesheet",
                   params: {
                     jobId: jobId ?? "",
                     occurrenceId: occurrenceId ?? "",
+                    reviewId: reviewId ?? "",
                   },
                 })
               }
@@ -724,7 +720,7 @@ export default function JobDetailsScreen() {
             <ProjectTaskChecklist
               error={tasksError}
               loading={tasksLoading}
-              onComplete={(task) => void handleCompleteTask(task)}
+              onToggle={(task) => void handleToggleTask(task)}
               readOnly={!reviewId}
               tasks={projectTasks}
               updatingTaskId={updatingTaskId}

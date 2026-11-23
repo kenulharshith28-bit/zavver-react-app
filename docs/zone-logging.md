@@ -1,5 +1,10 @@
 # Foreground GPS zone logging fix
 
+> Current pipeline follow-up: [gps-pipeline-fix.md](./gps-pipeline-fix.md).
+> Active shifts now use the service-owned native/foreground observation processor.
+> The Timesheet hook subscribes to acknowledgements. This document retains the
+> earlier hook investigation and database migration details.
+
 ## Evidence and limits
 
 The inspected code already called `mobile_log_zone_event` with seven parameters.
@@ -74,8 +79,10 @@ Inside may be impossible until the iPhone reports accuracy better than 10m.
 
 Foreground tracking uses the documented SDK 57 watcher contract:
 [Expo Location SDK 57](https://docs.expo.dev/versions/v57.0.0/sdk/location/#locationwatchpositionasyncoptions-callback-errorhandler).
-Background tracking remains outside this fix; its existing task still contains an
-upload TODO. A development build alone would not implement that pipeline.
+That earlier foreground-only investigation is superseded for background tracking
+by [the background tracking fix](background-zone-tracking.md). The current native
+task processes and durably queues observations; it no longer contains an upload
+TODO. Use an installed native build for locked-screen tests.
 
 ## Deploy the migration
 

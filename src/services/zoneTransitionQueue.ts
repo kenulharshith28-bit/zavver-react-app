@@ -13,6 +13,12 @@ export type ZoneQueueSnapshot = {
   lastObservedAt: number | null;
   pending: PendingZoneTransition[];
   blocked: boolean;
+  lastSyncedAt?: number;
+  lastUpload?: {
+    attemptedAt: number;
+    completedAt: number | null;
+    outcome: "pending" | "success" | "failure";
+  };
 };
 
 type Dependencies = {
@@ -22,6 +28,8 @@ type Dependencies = {
   canReplay: () => boolean;
   onSaved: () => void;
   onError: (message: string | null) => void;
+  shouldScheduleRetry?: () => boolean;
+  onChange?: () => void;
 };
 
 /** One serial writer per staff/review. Observations retain their actual GPS time. */
@@ -32,6 +40,7 @@ export class ZoneTransitionQueue {
   private active = false;
   private retryTimer: ReturnType<typeof setTimeout> | undefined;
   private failures = 0;
+  private draining: Promise<void> | null = null;
 
   constructor(initial: ZoneQueueSnapshot, private readonly dependencies: Dependencies) {
     this.snapshot = cloneSnapshot(initial);
@@ -42,8 +51,12 @@ export class ZoneTransitionQueue {
   }
 
   getStatus() {
+    const tail = this.snapshot.pending[this.snapshot.pending.length - 1];
     return { confirmed: this.snapshot.confirmed, pending: this.snapshot.pending.length,
-      blocked: this.snapshot.blocked, saving: this.saving };
+      lastObservedAt: this.snapshot.lastObservedAt,
+      observedConfirmed: tail ? tail.state === "inside" : this.snapshot.confirmed,
+      blocked: this.snapshot.blocked, saving: this.saving, lastSyncedAt: this.snapshot.lastSyncedAt ?? null,
+      lastUpload: this.snapshot.lastUpload ? { ...this.snapshot.lastUpload } : null };
   }
 
   attach() {
@@ -61,6 +74,13 @@ export class ZoneTransitionQueue {
     // An in-flight write still persists its result. UI callbacks stop immediately.
   }
 
+  async flush() {
+    clearTimeout(this.retryTimer);
+    this.retryTimer = undefined;
+    await this.writing;
+    await this.drain();
+  }
+
   async reconcile(confirmed: boolean | null, savedKeys: Set<string>, retrySafe: boolean) {
     const acknowledged = this.snapshot.pending.filter(({ state, fix }) =>
       savedKeys.has(`v1:${fix.timestamp}:${state}`));
@@ -69,28 +89,37 @@ export class ZoneTransitionQueue {
     // Never roll a locally acknowledged write back to a stale screen load.
     const lastAcknowledged = acknowledged[acknowledged.length - 1];
     if (lastAcknowledged && !this.saving) this.snapshot.confirmed = lastAcknowledged.state === "inside";
-    if (this.snapshot.lastObservedAt == null && !this.saving) this.snapshot.confirmed = confirmed;
+    if (this.snapshot.lastObservedAt == null && !this.saving && confirmed != null) this.snapshot.confirmed = confirmed;
     if (!this.snapshot.pending.length) this.snapshot.blocked = false;
     if (retrySafe) this.snapshot.blocked = false;
     await this.persist();
   }
 
-  observe(state: ConfirmedZoneState, fix: GPSFix) {
+  async observe(state: ConfirmedZoneState, fix: GPSFix) {
     if (this.snapshot.lastObservedAt != null && fix.timestamp <= this.snapshot.lastObservedAt) return;
     this.snapshot.lastObservedAt = fix.timestamp;
     const tail = this.snapshot.pending[this.snapshot.pending.length - 1];
     const previous = tail ? tail.state === "inside" : this.snapshot.confirmed;
-    if (previous !== (state === "inside")) {
+    if (previous == null) {
+      // Unknown -> first observation establishes a baseline, not a crossing.
+      this.snapshot.confirmed = state === "inside";
+    } else if (previous !== (state === "inside")) {
       this.snapshot.pending.push({ state, fix: { ...fix } });
       console.log("[ZONE TRANSITION DETECTED]", { state, timestamp: fix.timestamp, pending: this.snapshot.pending.length });
     }
     // Persist before sending, including fixes received while a request is running.
-    void this.persist().then(() => this.drain()).catch(() => this.storageFailed());
+    try {
+      await this.persist();
+      void this.drain();
+    } catch (error) { this.storageFailed(); throw error; }
   }
 
   private persist() {
     const snapshot = this.getSnapshot();
-    this.writing = this.writing.catch(() => undefined).then(() => this.dependencies.persist(snapshot));
+    this.writing = this.writing.catch(() => undefined).then(async () => {
+      await this.dependencies.persist(snapshot);
+      this.dependencies.onChange?.();
+    });
     return this.writing;
   }
 
@@ -99,7 +128,13 @@ export class ZoneTransitionQueue {
     if (this.active) this.dependencies.onError("Unable to store pending zone events on this device. Reopen the Timesheet to retry.");
   }
 
-  private async drain(): Promise<void> {
+  private drain(): Promise<void> {
+    if (this.draining) return this.draining;
+    this.draining = this.runDrain().finally(() => { this.draining = null; });
+    return this.draining;
+  }
+
+  private async runDrain(): Promise<void> {
     if (!this.active || this.saving || this.snapshot.blocked || this.retryTimer) return;
     this.saving = true;
     try {
@@ -117,11 +152,14 @@ export class ZoneTransitionQueue {
           // A crash after sending must not turn an unknown commit into a new write
           // on an older backend. Save the attempt marker BEFORE making the request.
           transition.attempted = true;
+          this.snapshot.lastUpload = { attemptedAt: Date.now(), completedAt: null, outcome: "pending" };
           await this.persist();
           if (!this.active) break;
           const saved = await this.dependencies.save(transition);
           if (!saved) throw new Error("Supabase did not confirm the zone event.");
           this.snapshot.confirmed = transition.state === "inside";
+          this.snapshot.lastSyncedAt = Date.now();
+          this.snapshot.lastUpload = { ...this.snapshot.lastUpload, completedAt: this.snapshot.lastSyncedAt, outcome: "success" };
           // Reconciliation may have removed this entry while it was saving.
           if (this.snapshot.pending[0] === transition) this.snapshot.pending.shift();
           this.failures = 0;
@@ -139,12 +177,15 @@ export class ZoneTransitionQueue {
             }
           }
         } catch (error) {
+          if (this.snapshot.lastUpload?.outcome === "pending") {
+            this.snapshot.lastUpload = { ...this.snapshot.lastUpload, completedAt: Date.now(), outcome: "failure" };
+          }
           const retry = this.dependencies.retryable(error);
           this.snapshot.blocked = !retry;
           try { await this.persist(); } catch { this.storageFailed(); break; }
           if (this.active) {
             this.dependencies.onError(error instanceof Error ? error.message : "Unable to save zone event.");
-            if (retry) {
+            if (retry && (this.dependencies.shouldScheduleRetry?.() ?? true)) {
               const delay = Math.min(30_000, 1000 * 2 ** Math.min(this.failures++, 5));
               this.retryTimer = setTimeout(() => {
                 this.retryTimer = undefined;
@@ -157,10 +198,12 @@ export class ZoneTransitionQueue {
       }
     } finally {
       this.saving = false;
+      this.dependencies.onChange?.();
     }
   }
 }
 
 function cloneSnapshot(snapshot: ZoneQueueSnapshot): ZoneQueueSnapshot {
-  return { ...snapshot, pending: snapshot.pending.map((entry) => ({ ...entry, fix: { ...entry.fix } })) };
+  return { ...snapshot, ...(snapshot.lastUpload ? { lastUpload: { ...snapshot.lastUpload } } : {}),
+    pending: snapshot.pending.map((entry) => ({ ...entry, fix: { ...entry.fix } })) };
 }

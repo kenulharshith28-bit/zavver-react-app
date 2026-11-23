@@ -1,309 +1,135 @@
 import { supabase } from "../lib/supabase";
+import { getMobileSessionToken } from "../utils/currentUser";
 
-import type {
-  JobDetailsData,
-  JobDetailsStaff,
-} from "../types/jobDetails";
+import type { JobDetailsData, JobDetailsStaff } from "../types/jobDetails";
+import type { GeoPolygon } from "../types/geo";
 
-import type {
-  GeoPolygon,
-} from "../types/geo";
+type ProjectTeamMember = {
+  id: string;
+  name: string;
+  role: "Supervisor" | "Cleaner";
+  baseRole?: string | null;
+};
 
-/* =========================================================
-   JOB DETAILS
-========================================================= */
+export type ScheduledJob = {
+  project: {
+    id: string;
+    code: string | null;
+    name: string | null;
+    project_title: string | null;
+    project_type: string | null;
+    remarks: string | null;
+    address: string | null;
+    location: string | null;
+    postal_code: string | null;
+    latitude: number | null;
+    longitude: number | null;
+    zone_radius_m: number | null;
+    zone_polygon: GeoPolygon | null;
+    project_coordinator_id: string | null;
+  };
+  occurrence: {
+    id: string;
+    occurrence_date: string;
+    start_time: string;
+    end_time: string;
+  };
+  isProjectSupervisor: boolean;
+  members: ProjectTeamMember[] | null;
+};
+
+export async function getScheduledJob(
+  projectId: string,
+  occurrenceId: string,
+  token: string | null,
+  reviewId?: string,
+): Promise<ScheduledJob> {
+  if (!token) throw new Error("Your session has expired. Please log in again.");
+
+  const { data, error } = await supabase.rpc("mobile_get_scheduled_job", {
+    p_project_id: projectId,
+    p_occurrence_id: occurrenceId,
+    p_review_id: reviewId ?? null,
+    p_token: token,
+  });
+
+  if (error) {
+    if (/invalid or expired mobile session/i.test(error.message)) {
+      throw new Error("Your session has expired. Please log in again.");
+    }
+    if (error.code === "PGRST202") {
+      throw new Error(
+        "The scheduled job service requires the latest Supabase migration.",
+      );
+    }
+    throw new Error(error.code === "P0001" ? error.message : "Unable to load the scheduled job.");
+  }
+
+  const job = data as ScheduledJob | null;
+  if (job?.project?.id !== projectId || job?.occurrence?.id !== occurrenceId ||
+      typeof job.isProjectSupervisor !== "boolean") {
+    throw new Error("Unable to load the scheduled job.");
+  }
+  return job;
+}
+
+function getAssignedTeam(value: ScheduledJob["members"]): {
+  supervisor: JobDetailsStaff | null;
+  cleaners: JobDetailsStaff[];
+} {
+  const rawMembers = Array.isArray(value) ? value : [];
+  const members = rawMembers.filter(
+    (member): member is ProjectTeamMember => Boolean(
+      member && typeof member.id === "string" && typeof member.name === "string" &&
+      (member.role === "Supervisor" || member.role === "Cleaner"),
+    ),
+  );
+  const supervisors = members.filter(member => member.role === "Supervisor");
+  const cleaners = members.filter(member => member.role === "Cleaner");
+  const toStaff = (member: ProjectTeamMember): JobDetailsStaff => ({
+    id: member.id,
+    code: null,
+    name: member.name,
+    role: member.baseRole ?? member.role,
+  });
+
+  return {
+    supervisor: supervisors.length > 0 ? toStaff(supervisors[0]) : null,
+    cleaners: cleaners.map(toStaff),
+  };
+}
 
 export async function getJobDetails(
   projectId: string,
   occurrenceId: string,
 ): Promise<JobDetailsData> {
-  /* =======================================================
-     1. PROJECT
-  ======================================================= */
-
-  const {
-    data: project,
-    error: projectError,
-  } = await supabase
-    .from("projects")
-    .select(`
-      id,
-      code,
-      name,
-      project_title,
-      project_type,
-      remarks,
-      address,
-      location,
-      postal_code,
-      latitude,
-      longitude,
-      zone_radius_m,
-      zone_polygon,
-      project_coordinator_id
-    `)
-    .eq("id", projectId)
-    .single();
-
-  if (projectError || !project) {
-    console.error(
-      "Project loading error:",
-      projectError,
-    );
-
-    throw new Error(
-      "Unable to load project details.",
-    );
-  }
-
-  /* =======================================================
-     2. EXACT PROJECT OCCURRENCE
-  ======================================================= */
-
-  const {
-    data: occurrence,
-    error: occurrenceError,
-  } = await supabase
-    .from("project_occurrences")
-    .select(`
-      id,
-      project_id,
-      occurrence_date,
-      start_time,
-      end_time
-    `)
-    .eq("id", occurrenceId)
-    .eq("project_id", projectId)
-    .single();
-
-  if (
-    occurrenceError ||
-    !occurrence
-  ) {
-    console.error(
-      "Occurrence loading error:",
-      occurrenceError,
-    );
-
-    throw new Error(
-      "Unable to load the scheduled job.",
-    );
-  }
-
-  /* =======================================================
-     3. SUPERVISOR
-     
-     Confirmed:
-     project_coordinator_id = Supervisor
-  ======================================================= */
-
-  let supervisor:
-    | JobDetailsStaff
-    | null = null;
-
-  if (
-    project.project_coordinator_id
-  ) {
-    const {
-      data:
-        supervisorData,
-      error:
-        supervisorError,
-    } = await supabase
-      .from("team_members")
-      .select(`
-        id,
-        code,
-        name,
-        role
-      `)
-      .eq(
-        "id",
-        project.project_coordinator_id,
-      )
-      .maybeSingle();
-
-    if (
-      supervisorError
-    ) {
-      console.warn(
-        "Supervisor loading error:",
-        supervisorError,
-      );
-    }
-
-    if (
-      supervisorData
-    ) {
-      supervisor =
-        supervisorData as JobDetailsStaff;
-    }
-  }
-
-  /* =======================================================
-     4. PROJECT CLEANER ASSIGNMENTS
-  ======================================================= */
-
-  const {
-    data:
-      assignments,
-    error:
-      assignmentError,
-  } = await supabase
-    .from("project_cleaners")
-    .select(`
-      cleaner_id
-    `)
-    .eq(
-      "project_id",
-      projectId,
-    );
-
-  if (
-    assignmentError
-  ) {
-    console.error(
-      "Cleaner assignment error:",
-      assignmentError,
-    );
-
-    throw new Error(
-      "Unable to load assigned cleaning staff.",
-    );
-  }
-
-  const cleanerIds =
-    (
-      assignments ?? []
-    )
-      .map(
-        (assignment) =>
-          assignment.cleaner_id,
-      )
-      .filter(
-        (
-          id,
-        ): id is string =>
-          Boolean(id),
-      );
-
-  /* =======================================================
-     5. CLEANER DETAILS
-  ======================================================= */
-
-  let cleaners:
-    JobDetailsStaff[] = [];
-
-  if (
-    cleanerIds.length > 0
-  ) {
-    const {
-      data:
-        cleanerData,
-      error:
-        cleanerError,
-    } = await supabase
-      .from("team_members")
-      .select(`
-        id,
-        code,
-        name,
-        role
-      `)
-      .in(
-        "id",
-        cleanerIds,
-      );
-
-    if (
-      cleanerError
-    ) {
-      console.error(
-        "Cleaner loading error:",
-        cleanerError,
-      );
-
-      throw new Error(
-        "Unable to load cleaning team.",
-      );
-    }
-
-    cleaners =
-      (
-        cleanerData ??
-        []
-      ) as JobDetailsStaff[];
-  }
-
-  /* =======================================================
-     6. RETURN DATA
-  ======================================================= */
+  const token = await getMobileSessionToken();
+  const { project, occurrence, members } = await getScheduledJob(projectId, occurrenceId, token);
+  const team = getAssignedTeam(members);
 
   return {
     project: {
-      id:
-        project.id,
-
-      code:
-        project.code ??
-        "JOB",
-
-      name:
-        project.name ??
-        "Cleaning Job",
-
-      title:
-        project.project_title ??
-        project.name ??
-        "Cleaning Job",
-
-      type:
-        project.project_type ??
-        "Cleaning",
-
-      remarks:
-        project.remarks ?? null,
-
-      address:
-        project.address ??
-        project.location ??
-        "Address unavailable",
-
-      postalCode:
-        project.postal_code,
-
-      latitude:
-        project.latitude,
-
-      longitude:
-        project.longitude,
-
-      zoneRadius:
-        project.zone_radius_m,
-
-      zonePolygon:
-        project.zone_polygon as GeoPolygon | null,
-
-      supervisorId:
-        project.project_coordinator_id,
+      id: project.id,
+      code: project.code ?? "JOB",
+      name: project.name ?? "Cleaning Job",
+      title: project.project_title ?? project.name ?? "Cleaning Job",
+      type: project.project_type ?? "Cleaning",
+      remarks: project.remarks ?? null,
+      address: project.address ?? project.location ?? "Address unavailable",
+      postalCode: project.postal_code,
+      latitude: project.latitude,
+      longitude: project.longitude,
+      zoneRadius: project.zone_radius_m,
+      zonePolygon: project.zone_polygon,
+      supervisorId: team.supervisor?.id ?? project.project_coordinator_id ?? null,
     },
-
     occurrence: {
-      id:
-        occurrence.id,
-
-      date:
-        occurrence.occurrence_date,
-
-      startTime:
-        occurrence.start_time,
-
-      endTime:
-        occurrence.end_time,
+      id: occurrence.id,
+      date: occurrence.occurrence_date,
+      startTime: occurrence.start_time,
+      endTime: occurrence.end_time,
     },
-
-    supervisor,
-
-    cleaners,
+    supervisor: team.supervisor,
+    cleaners: team.cleaners,
   };
 }

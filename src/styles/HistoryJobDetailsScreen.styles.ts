@@ -62,6 +62,20 @@ export const styles = StyleSheet.create({
   timeLabel: { flex: 1, color: colors.navy, fontSize: 11, fontWeight: "700" },
   timeValue: { color: colors.navy, fontSize: 11, fontWeight: "800" },
   muted: { color: colors.muted, fontSize: 11, lineHeight: 18 },
+  activityHeading: { flex: 1, minWidth: 0 },
+  activitySummary: { flexDirection: "row", flexWrap: "wrap", gap: 16, marginVertical: 10 },
+  activityInCount: { color: colors.tealDark, fontSize: 12, fontWeight: "800" },
+  activityOutCount: { color: colors.warning, fontSize: 12, fontWeight: "800" },
+  activityRow: {
+    flexDirection: "row", alignItems: "flex-start", gap: 10, paddingVertical: 12,
+    borderBottomWidth: 1, borderBottomColor: "#eef1f7",
+  },
+  activityCopy: { flex: 1, minWidth: 0, gap: 3 },
+  activityLabel: { color: colors.navy, fontSize: 12, fontWeight: "800" },
+  activityRefresh: {
+    flexDirection: "row", alignItems: "center", alignSelf: "flex-start",
+    gap: 6, minHeight: 44, marginTop: 4,
+  },
   totalRow: {
     minHeight: 45,
     flexDirection: "row",

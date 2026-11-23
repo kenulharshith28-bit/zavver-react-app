@@ -10,7 +10,7 @@ type Props = {
   error?: string;
   readOnly?: boolean;
   updatingTaskId?: string | null;
-  onComplete: (task: ProjectTask) => void;
+  onToggle: (task: ProjectTask) => void;
 };
 
 export default function ProjectTaskChecklist({
@@ -19,7 +19,7 @@ export default function ProjectTaskChecklist({
   error = "",
   readOnly = false,
   updatingTaskId = null,
-  onComplete,
+  onToggle,
 }: Props) {
   const completedCount =
     tasks.filter(
@@ -58,23 +58,27 @@ export default function ProjectTaskChecklist({
         ? tasks.map((task) => {
             const completed =
               task.status === "completed";
+            const completedByMe =
+              task.completedByCurrentUser === true;
+            const completionNames = (task.completions ?? [])
+              .map((completion) => completion.name || completion.username || "Staff member")
+              .filter(Boolean);
             const updating =
               updatingTaskId === task.id;
             const disabled =
               readOnly ||
-              completed ||
               updatingTaskId !== null;
 
             return (
               <Pressable
                 accessibilityRole="checkbox"
                 accessibilityState={{
-                  checked: completed,
+                  checked: completedByMe,
                   disabled,
                 }}
                 disabled={disabled}
                 key={task.id}
-                onPress={() => onComplete(task)}
+                onPress={() => onToggle(task)}
                 style={[
                   styles.taskCard,
                   completed && styles.completedCard,
@@ -82,8 +86,8 @@ export default function ProjectTaskChecklist({
               >
                 <View style={styles.checkbox}>
                   <Ionicons
-                    color={completed ? colors.tealDark : colors.navy}
-                    name={completed ? "checkbox-outline" : "square-outline"}
+                    color={completedByMe ? colors.tealDark : colors.navy}
+                    name={completedByMe ? "checkbox-outline" : "square-outline"}
                     size={20}
                   />
                 </View>
@@ -93,13 +97,15 @@ export default function ProjectTaskChecklist({
                   {task.description ? (
                     <Text style={styles.description}>{task.description}</Text>
                   ) : null}
-                  {completed ? (
+                  {updating ? (
+                    <Text style={styles.pendingText}>Updating...</Text>
+                  ) : completionNames.length > 0 ? (
                     <Text style={styles.completedBy}>
-                      Completed by {task.completedByName || "Staff member"}
+                      Completed by {completionNames.join(", ")}
                     </Text>
                   ) : (
                     <Text style={styles.pendingText}>
-                      {updating ? "Updating..." : "Pending"}
+                      Pending
                     </Text>
                   )}
                 </View>

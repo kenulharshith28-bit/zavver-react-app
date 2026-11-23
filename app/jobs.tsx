@@ -10,11 +10,11 @@ import {
   StatusPill,
   ZevversScreen,
 } from "../src/components/ZevversChrome";
-import { getJobsForDate } from "../src/services/jobsService";
+import { getJobsForUser } from "../src/services/jobsService";
 import { styles } from "../src/styles/JobsScreen.styles";
 import { colors } from "../src/styles/zavverTheme";
 import type { DatabaseJob, JobsPageData } from "../src/types/jobs";
-import { getCurrentUsername } from "../src/utils/currentUser";
+import { getMobileSessionToken } from "../src/utils/currentUser";
 
 function getTodayString() {
   const today = new Date();
@@ -153,11 +153,9 @@ export default function JobsScreen() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
-  const jobs = data?.jobs ?? [];
-
   const visibleJobs = useMemo(
     () =>
-      jobs
+      (data?.jobs ?? [])
         .filter(
           (job) =>
             job.status !==
@@ -168,7 +166,7 @@ export default function JobsScreen() {
             a.date.localeCompare(b.date) ||
             a.startTime.localeCompare(b.startTime),
         ),
-    [jobs],
+    [data?.jobs],
   );
 
   const load = useCallback(async () => {
@@ -176,23 +174,20 @@ export default function JobsScreen() {
     setError("");
 
     try {
-      const username = await getCurrentUsername();
+      const token = await getMobileSessionToken();
 
-      if (!username) {
+      if (!token) {
         router.replace("/login");
         return;
       }
 
-      setData(await getJobsForDate(username, selectedDate));
+      setData(await getJobsForUser(token));
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Unable to load jobs.");
     } finally {
       setLoading(false);
     }
-  }, [
-    router,
-    selectedDate,
-  ]);
+  }, [router]);
 
   useFocusEffect(
     useCallback(() => {
@@ -239,19 +234,7 @@ export default function JobsScreen() {
   return (
     <ZevversScreen
       bottomNav
-      right={
-        <Pressable
-          accessibilityRole="button"
-          style={styles.notification}
-        >
-          <Ionicons
-            color={colors.navy}
-            name="notifications-outline"
-            size={19}
-          />
-          <View style={styles.notificationDot} />
-        </Pressable>
-      }
+      right={false}
       subtitle="Previous, current, and future assigned work"
       title="Assigned Jobs"
     >

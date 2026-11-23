@@ -18,9 +18,11 @@ export function savedZoneEventKeys(logs: TimesheetActivityLog[]): string[] {
   });
 }
 
-export function activityEventLabel(log: TimesheetActivityLog): string {
+export function activityEventLabel(log: Pick<TimesheetActivityLog, "eventType" | "insideZone">): string {
   const zone = log.insideZone === true ? "Inside" : log.insideZone === false ? "Outside" : "Unknown";
   if (log.eventType === "zone_exit") return `Zone Exit — ${zone}`;
   if (log.eventType === "zone_enter") return `Zone Entry — ${zone}`;
+  if (log.eventType === "location_off") return "Location Services Turned Off";
+  if (log.eventType === "location_restored") return "Location Services Restored";
   return log.eventType.replace(/_/g, " ").replace(/\b\w/g, (letter) => letter.toUpperCase());
 }

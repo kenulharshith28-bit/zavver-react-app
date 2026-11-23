@@ -1,9 +1,11 @@
 import {
   supabase,
 } from "../lib/supabase";
+import { stopActiveTracking } from "./backgroundLocationService";
 
 import {
   clearCurrentSession,
+  getCurrentStaff,
   getMobileSessionToken,
   saveMobileSession,
 } from "../utils/currentUser";
@@ -93,6 +95,7 @@ export async function mobileLogin(
   await saveMobileSession(
     response.token,
     response.staff,
+    response.expiresAt,
   );
 
 
@@ -133,9 +136,11 @@ export async function restoreMobileSession():
       error,
     );
 
-    await clearCurrentSession();
-
-    return null;
+    if (/invalid|expired|unauthori[sz]ed/i.test(error.message)) {
+      await clearCurrentSession();
+      return null;
+    }
+    return getCurrentStaff();
   }
 
 
@@ -156,6 +161,7 @@ export async function restoreMobileSession():
   await saveMobileSession(
     token,
     response.staff,
+    response.expiresAt,
   );
 
 
@@ -173,6 +179,7 @@ export async function mobileLogout() {
 
 
   try {
+    await stopActiveTracking().catch(() => undefined);
     if (token) {
       await supabase.rpc(
         "mobile_logout",

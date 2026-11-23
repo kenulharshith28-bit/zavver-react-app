@@ -5,7 +5,7 @@ import { colors, shadows } from "./zavverTheme";
 export const styles = StyleSheet.create({
   headerActions: {
     zIndex: 30,
-    minWidth: 88,
+    minWidth: 40,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "flex-end",
@@ -23,17 +23,6 @@ export const styles = StyleSheet.create({
     borderRadius: 20,
     backgroundColor: "rgba(255,255,255,0.92)",
     ...shadows.card,
-  },
-  notificationDot: {
-    position: "absolute",
-    right: 4,
-    top: 4,
-    width: 8,
-    height: 8,
-    borderRadius: 4,
-    borderWidth: 2,
-    borderColor: colors.surface,
-    backgroundColor: colors.teal,
   },
   moreMenu: {
     position: "absolute",

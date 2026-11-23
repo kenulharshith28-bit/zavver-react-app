@@ -29,6 +29,16 @@ In the output, you'll find options to open the app in a
 
 You can start developing by editing the files inside the **app** directory. This project uses [file-based routing](https://docs.expo.dev/router/introduction).
 
+### Open in Expo Go
+
+This project targets Expo SDK 58. To open it in SDK 58 Expo Go on an iPhone, stop any older development server and run:
+
+```bash
+npx expo start --go --clear
+```
+
+Scan the new QR code. `--go` selects Expo Go explicitly because this project also includes `expo-dev-client`. Background location tracking still requires a development build; Expo Go supports foreground testing. See the [Expo SDK upgrade guide](https://docs.expo.dev/workflow/upgrading-expo-sdk-walkthrough/).
+
 ## Get a fresh project
 
 When you're ready, run:

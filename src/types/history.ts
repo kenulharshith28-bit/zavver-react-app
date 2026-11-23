@@ -1,3 +1,5 @@
+import type { SavedActivityLocation } from "./breakLocation";
+
 export type HistoryStatus = "Complete" | "Incomplete";
 
 export type HistoryJob = {
@@ -30,7 +32,7 @@ export type HistoryBreak = {
   endTime: string | null;
 };
 
-export type HistoryActivity = {
+export type HistoryActivity = SavedActivityLocation & {
   id: string;
   eventType: string;
   eventTime: string;

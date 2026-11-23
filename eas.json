@@ -10,7 +10,8 @@
       "environment": "development",
       "ios": {
         "simulator": false
-      }
+      },
+      "channel": "development"
     },
     "preview": {
       "distribution": "internal",
@@ -19,19 +20,39 @@
         "simulator": false
       },
       "android": {
+        "autoIncrement": true,
         "buildType": "apk"
-      }
+      },
+      "channel": "preview"
+    },
+    "adhoc": {
+      "distribution": "internal",
+      "credentialsSource": "local",
+      "environment": "production",
+      "ios": {
+        "simulator": false
+      },
+      "channel": "adhoc"
     },
     "production": {
       "autoIncrement": true,
       "distribution": "store",
       "environment": "production",
+      "credentialsSource": "remote",
+      "ios": {
+        "simulator": false
+      },
       "android": {
         "buildType": "app-bundle"
-      }
+      },
+      "channel": "production"
     }
   },
   "submit": {
-    "production": {}
+    "production": {
+      "ios": {
+        "ascAppId": "6824862197"
+      }
+    }
   }
 }

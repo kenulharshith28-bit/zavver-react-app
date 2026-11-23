@@ -57,11 +57,13 @@ export default function InspectionScreen() {
       params: {
         jobId: jobId ?? "",
         occurrenceId: occurrenceId ?? "",
+        reviewId: reviewId ?? "",
       },
     }),
     [
       jobId,
       occurrenceId,
+      reviewId,
     ],
   );
 

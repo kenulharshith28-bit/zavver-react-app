@@ -1,6 +1,21 @@
 import { supabase } from "../lib/supabase";
 import { clearCurrentSession, getMobileSessionToken } from "../utils/currentUser";
-import type { HistoryDetail, HistoryJob } from "../types/history";
+import type { HistoryActivity, HistoryDetail, HistoryJob } from "../types/history";
+import { normalizeHistoryTeam } from "../utils/historyTeam";
+
+export async function loadHistoryTeam(reviewId: string) {
+  const { data, error } = await supabase.rpc("mobile_get_history_team", {
+    p_review_id: reviewId, p_token: await requireToken(),
+  });
+  if (error) {
+    if (error.code === "PGRST202" || error.code === "42883") {
+      throw new Error("Assigned team is unavailable until the history-team database migration is deployed.");
+    }
+    return fail(error);
+  }
+  if (data?.success !== true) throw new Error("Could not load the assigned team.");
+  return normalizeHistoryTeam(data.data);
+}
 
 type RpcResponse<T> = {
   success: boolean;
@@ -65,5 +80,26 @@ export async function loadJobHistoryDetail(
     throw new Error(response?.message || "Could not load completed job details.");
   }
 
+  return response.data;
+}
+
+/** Read persisted activity for this completed review, independently of its summary. */
+export async function loadHistoryActivity(reviewId: string): Promise<HistoryActivity[]> {
+  const { data, error } = await supabase.rpc("mobile_get_history_activity", {
+    p_review_id: reviewId,
+    p_token: await requireToken(),
+  });
+
+  if (error) {
+    if (error.code === "PGRST202" || error.code === "42883") {
+      throw new Error("Saved activity could not be refreshed. Please try again later.");
+    }
+    return fail(error);
+  }
+
+  const response = data as RpcResponse<HistoryActivity[]>;
+  if (!response?.success || !Array.isArray(response.data)) {
+    throw new Error(response?.message || "Could not load saved activity logs.");
+  }
   return response.data;
 }

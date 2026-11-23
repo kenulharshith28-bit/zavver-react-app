@@ -87,6 +87,7 @@ function toInvoiceRecord(job: HistoryJob): InvoiceJobRecord {
   const icon = jobIcon(job.projectType);
 
   return {
+    reviewId: job.reviewId,
     id: job.projectCode || job.reviewId,
     type: job.projectType,
     status: job.status === "Complete" ? "completed" : "incomplete",
@@ -95,13 +96,13 @@ function toInvoiceRecord(job: HistoryJob): InvoiceJobRecord {
     projectAddress: job.address,
     scheduledHours: job.workingHours,
     workedHours: job.workingHours,
-    approvedHours: job.workingHours,
+    approvedHours: null,
     hourlyRate: job.hourlyRate,
     workerId: job.staffId,
     workerName: job.staffName,
-    clientId: job.projectId,
-    clientName: job.projectTitle,
-    clientAddress: job.address,
+    clientId: "",
+    clientName: "",
+    clientAddress: "",
     icon,
   };
 }

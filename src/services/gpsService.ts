@@ -44,6 +44,39 @@ export type ZoneAssessment = {
 
 export const MAX_FIX_AGE_MS = 30_000;
 export const MAX_ACCEPTABLE_ACCURACY_M = 25;
+// Coarser observations can prove a radius-zone exit, never entry or polygon state.
+export const MAX_OUTSIDE_EVENT_ACCURACY_M = 75;
+export const MAX_START_FIX_AGE_MS = 10_000;
+let latestGPSFix: GPSFix | null = null;
+
+function hasValidPositionAndTime(latitude: number, longitude: number, timestamp: number, now: number): boolean {
+  return Number.isFinite(latitude) && Math.abs(latitude) <= 90 &&
+    Number.isFinite(longitude) && Math.abs(longitude) <= 180 &&
+    Number.isFinite(timestamp) && timestamp > 0 && timestamp <= Number.MAX_SAFE_INTEGER &&
+    timestamp <= now + 5000 && now - timestamp <= MAX_FIX_AGE_MS;
+}
+
+export function isUsableGPS(
+  latitude: number,
+  longitude: number,
+  accuracy: number,
+  timestamp: number,
+  now = Date.now(),
+): boolean {
+  return hasValidPositionAndTime(latitude, longitude, timestamp, now) &&
+    // Movement baselines share the outside classifier's ceiling. Authorization
+    // still requires assessWorkZone's stricter inside accuracy and envelope.
+    Number.isFinite(accuracy) && accuracy >= 0 && accuracy <= MAX_OUTSIDE_EVENT_ACCURACY_M;
+}
+
+// Reject only clear teleports: over 100 m beyond both accuracy envelopes AND
+// over 100 m/s. This is not a walking-speed limit or smoothing across a crossing.
+export function isPlausibleGPSMovement(previous: GPSFix | null | undefined, fix: GPSFix): boolean {
+  if (!previous || fix.timestamp <= previous.timestamp) return true;
+  const minimumMovement = distanceMetres(previous.latitude, previous.longitude, fix.latitude, fix.longitude) -
+    previous.accuracyMetres - fix.accuracyMetres;
+  return minimumMovement <= Math.max(100, (fix.timestamp - previous.timestamp) / 1000 * 100);
+}
 
 const LIVE_LOCATION_OPTIONS: Location.LocationOptions = {
   accuracy: Location.Accuracy.BestForNavigation,
@@ -96,13 +129,11 @@ function validRadiusZone(zone: WorkZone): boolean {
 function validGeoPolygon(
   polygon: GeoPolygon | null | undefined,
 ): polygon is GeoPolygon {
-  const ring = polygon?.coordinates?.[0];
-
   return Boolean(
     polygon?.type === "Polygon" &&
-      ring &&
-      ring.length >= 4 &&
-      ring.every(
+      Array.isArray(polygon.coordinates) && polygon.coordinates.length > 0 &&
+      polygon.coordinates.every(ring => Array.isArray(ring) && ring.length >= 4 &&
+      ring[0]?.[0] === ring[ring.length-1]?.[0] && ring[0]?.[1] === ring[ring.length-1]?.[1] && ring.every(
         (coordinate) =>
           Array.isArray(coordinate) &&
           coordinate.length >= 2 &&
@@ -110,7 +141,7 @@ function validGeoPolygon(
           Math.abs(coordinate[0]) <= 180 &&
           Number.isFinite(coordinate[1]) &&
           Math.abs(coordinate[1]) <= 90,
-      ),
+      )),
   );
 }
 
@@ -119,7 +150,11 @@ export function isPointInsidePolygon(
   longitude: number,
   polygon: GeoPolygon,
 ): boolean {
-  const ring = polygon.coordinates?.[0];
+  const rings = polygon.coordinates;
+  return pointInsideRing(latitude, longitude, rings[0]) && !rings.slice(1).some(ring => pointInsideRing(latitude, longitude, ring));
+}
+
+function pointInsideRing(latitude: number, longitude: number, ring: number[][] | undefined): boolean {
 
   if (!ring || ring.length < 4) {
     return false;
@@ -145,10 +180,28 @@ export function isPointInsidePolygon(
   return inside;
 }
 
+function polygonBoundaryDistance(fix: GPSFix, polygon: GeoPolygon) {
+  const scaleY = Math.PI * 6371000 / 180;
+  const scaleX = scaleY * Math.cos(fix.latitude * Math.PI / 180);
+  let nearest = Infinity;
+  for (const ring of polygon.coordinates) {
+    for (let i = 1; i < ring.length; i++) {
+      const ax = (ring[i-1][0]-fix.longitude)*scaleX, ay = (ring[i-1][1]-fix.latitude)*scaleY;
+      const bx = (ring[i][0]-fix.longitude)*scaleX, by = (ring[i][1]-fix.latitude)*scaleY;
+      const dx = bx-ax, dy = by-ay;
+      const denominator = dx*dx+dy*dy;
+      const fraction = denominator ? Math.max(0, Math.min(1, -(ax*dx+ay*dy)/denominator)) : 0;
+      nearest = Math.min(nearest, Math.hypot(ax+fraction*dx, ay+fraction*dy));
+    }
+  }
+  return nearest;
+}
+
 export function assessWorkZone(
   zone: WorkZone | null | undefined,
   fix: GPSFix | null,
   now = Date.now(),
+  previousFix?: GPSFix | null,
 ): ZoneAssessment {
   if (!validWorkZone(zone)) {
     return {
@@ -161,11 +214,7 @@ export function assessWorkZone(
 
   if (
     !fix ||
-    !Number.isFinite(fix.latitude) || Math.abs(fix.latitude) > 90 ||
-    !Number.isFinite(fix.longitude) || Math.abs(fix.longitude) > 180 ||
-    !Number.isFinite(fix.timestamp) ||
-    now - fix.timestamp > MAX_FIX_AGE_MS ||
-    fix.timestamp > now + 5000
+    !hasValidPositionAndTime(fix.latitude, fix.longitude, fix.timestamp, now)
   ) {
     return {
       state: "unavailable",
@@ -177,7 +226,9 @@ export function assessWorkZone(
 
   const accuracy = fix.accuracyMetres;
 
-  if (!Number.isFinite(accuracy) || accuracy < 0) {
+  if (!Number.isFinite(accuracy) || accuracy < 0 ||
+      accuracy > MAX_OUTSIDE_EVENT_ACCURACY_M ||
+      (validGeoPolygon(zone.zonePolygon) && accuracy > MAX_ACCEPTABLE_ACCURACY_M)) {
     return {
       state: "uncertain",
       distanceMetres: null,
@@ -186,21 +237,22 @@ export function assessWorkZone(
     };
   }
 
-  if (validGeoPolygon(zone.zonePolygon)) {
-    if (accuracy > MAX_ACCEPTABLE_ACCURACY_M) {
-      return {
-        state: "uncertain",
-        distanceMetres: null,
-        accuracyMetres: accuracy,
-        message: "GPS accuracy is too low. Move outdoors and retry.",
-      };
-    }
+  if (!isPlausibleGPSMovement(previousFix, fix)) {
+    return { state: "uncertain", distanceMetres: null, accuracyMetres: accuracy,
+      message: "GPS position jumped unexpectedly. Wait for another reliable reading." };
+  }
 
+  if (validGeoPolygon(zone.zonePolygon)) {
     const inside = isPointInsidePolygon(
       fix.latitude,
       fix.longitude,
       zone.zonePolygon,
     );
+
+    if (polygonBoundaryDistance(fix, zone.zonePolygon) <= accuracy) {
+      return { state: "uncertain", distanceMetres: null, accuracyMetres: accuracy,
+        message: "You are near the polygon work-zone boundary. Wait for a more accurate GPS reading." };
+    }
 
     return {
       state: inside ? "inside" : "outside",
@@ -229,10 +281,25 @@ export function assessWorkZone(
   );
   const radiusMetres = Number(zone.radiusMetres);
 
-  if (
-    !Number.isFinite(distance) ||
-    accuracy > MAX_ACCEPTABLE_ACCURACY_M
-  ) {
+  if (!Number.isFinite(distance)) {
+    return {
+      state: "uncertain",
+      distanceMetres: distance,
+      accuracyMetres: accuracy,
+      message: "GPS accuracy is too low. Move outdoors and retry.",
+    };
+  }
+
+  if (distance - accuracy > radiusMetres) {
+    return {
+      state: "outside",
+      distanceMetres: distance,
+      accuracyMetres: accuracy,
+      message: "You are outside the permitted work zone.",
+    };
+  }
+
+  if (accuracy > MAX_ACCEPTABLE_ACCURACY_M) {
     return {
       state: "uncertain",
       distanceMetres: distance,
@@ -250,15 +317,6 @@ export function assessWorkZone(
     };
   }
 
-  if (distance - accuracy > radiusMetres) {
-    return {
-      state: "outside",
-      distanceMetres: distance,
-      accuracyMetres: accuracy,
-      message: "You are outside the permitted work zone.",
-    };
-  }
-
   return {
     state: "uncertain",
     distanceMetres: distance,
@@ -267,13 +325,34 @@ export function assessWorkZone(
   };
 }
 
+/** Native task batches are historical observations, not proof of current position.
+ * Keep the same geometry/accuracy rules, but accept delayed samples from this
+ * shift. Foreground actions must continue to use assessWorkZone's freshness rule.
+ */
+export function assessRecordedWorkZone(
+  zone: WorkZone | null,
+  fix: GPSFix,
+  startedAt: number,
+  receivedAt = Date.now(),
+  previousFix?: GPSFix | null,
+): ZoneAssessment {
+  if (fix.timestamp < startedAt || fix.timestamp > receivedAt + 5000) {
+    return assessWorkZone(zone, null, receivedAt);
+  }
+  return assessWorkZone(zone, fix, fix.timestamp, previousFix);
+}
+
 function positionToGPSFix(location: LocationObject): GPSFix {
-  return {
+  const fix = {
     latitude: location.coords.latitude,
     longitude: location.coords.longitude,
     accuracyMetres: location.coords.accuracy ?? Number.POSITIVE_INFINITY,
     timestamp: location.timestamp,
   };
+  // Retain the latest observation, including uncertain/outside fixes, so an old
+  // Inside reading cannot survive a newer contradictory observation.
+  if (!latestGPSFix || fix.timestamp >= latestGPSFix.timestamp) latestGPSFix = fix;
+  return fix;
 }
 
 async function assertLocationReady(): Promise<void> {
@@ -330,6 +409,7 @@ export async function watchGPSFixes(
       onFix(positionToGPSFix(location));
     },
     (error) => {
+      latestGPSFix = null;
       onError(error || "Live GPS tracking stopped. Check location settings and retry.");
     },
   );
@@ -350,4 +430,22 @@ export async function verifyCurrentPosition(zone: WorkZone): Promise<GPSFix> {
   }
 
   return fix;
+}
+
+/** Reassess against the current zone; cached geometry decisions are never reused. */
+export async function getVerifiedInsideGPSFix(zone: WorkZone | null): Promise<GPSFix> {
+  if (!validWorkZone(zone)) {
+    throw new Error("Admin must configure valid work-site coordinates and radius.");
+  }
+  try {
+    await assertLocationReady();
+    const now = Date.now();
+    const cached = latestGPSFix;
+    if (cached && now >= cached.timestamp && now - cached.timestamp < MAX_START_FIX_AGE_MS &&
+        assessWorkZone(zone, cached, now).state === "inside") return cached;
+    return await verifyCurrentPosition(zone);
+  } catch (error) {
+    latestGPSFix = null;
+    throw error;
+  }
 }

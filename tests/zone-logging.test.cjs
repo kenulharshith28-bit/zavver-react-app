@@ -8,15 +8,21 @@ const test = require('node:test');
 const ts = require('typescript');
 
 const root = path.resolve(__dirname, '..');
-function load(file, mocks = {}, logs = []) {
+function load(file, mocks = {}, logs = [], cache = new Map()) {
   const filename = path.join(root, file);
+  if (cache.has(filename)) return cache.get(filename).exports;
   const output = ts.transpileModule(fs.readFileSync(filename, 'utf8'), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true },
   }).outputText;
   const module = { exports: {} };
+  cache.set(filename, module);
   const localRequire = (name) => {
     if (Object.hasOwn(mocks, name)) return mocks[name];
-    if (name.startsWith('.')) return load(path.relative(root, path.resolve(path.dirname(filename), name)) + '.ts', mocks, logs);
+    if (name.startsWith('.')) {
+      const alias = Object.keys(mocks).find(key => key.startsWith('.') && path.basename(key) === path.basename(name));
+      if (alias) return mocks[alias];
+      return load(path.relative(root, path.resolve(path.dirname(filename), name)) + '.ts', mocks, logs, cache);
+    }
     return require(name);
   };
   vm.runInThisContext('(function(require,module,exports,console){' + output + '\n})', { filename })(
@@ -164,7 +170,7 @@ test('stale screen reload cannot undo a local acknowledgement and create another
 
 test('storage failure prevents sending an event that has no durable outbox record', async () => {
   const h = queueHarness({ persist: async () => { throw new Error('storage full'); } });
-  h.queue.observe('outside', fix());
+  await assert.rejects(h.queue.observe('outside', fix()), /storage full/);
   await flush();
   assert.equal(h.saved.length, 0);
   assert.equal(h.queue.getSnapshot().blocked, true);
@@ -324,14 +330,19 @@ function hookHarness(overrides = {}) {
   const storage = new Map();
   const calls = [];
   const logs = [];
+  const healthListeners = new Set();
   class ZoneEventError extends Error {}
   const { useZoneActivityLogger } = load('src/hooks/useZoneActivityLogger.ts', {
     react: driver.react,
+    '../services/locationServiceEvents': {subscribeLocationServiceEvents: listener => {
+      healthListeners.add(listener);return () => {healthListeners.delete(listener);};
+    }},
+    "react-native": { AppState: { currentState: "active" } },
     '@react-native-async-storage/async-storage': {
       getItem: async (key) => storage.get(key) ?? null,
       setItem: async (key, value) => { storage.set(key, value); },
     },
-    '../services/gpsService': { MAX_ACCEPTABLE_ACCURACY_M: 25, MAX_FIX_AGE_MS: 30_000 },
+    '../services/gpsService': { MAX_ACCEPTABLE_ACCURACY_M: 25, MAX_OUTSIDE_EVENT_ACCURACY_M: 75, MAX_FIX_AGE_MS: 30_000 },
     '../services/gpsAuditService': {
       ZoneEventError,
       supportsZoneEventRetries: async () => true,
@@ -345,8 +356,18 @@ function hookHarness(overrides = {}) {
     latitude: 7.4, longitude: 80.6, accuracy: 3, timestamp: Date.now(),
     assessmentState: 'outside', initialConfirmedState: true,
   };
-  return { ...driver, props, storage, calls, logs, render: (changes = {}) => driver.render(useZoneActivityLogger, { ...props, ...changes }) };
+  return { ...driver, props, storage, calls, logs,
+    emitHealth: reviewId => {for(const listener of healthListeners)listener(reviewId);},
+    render: (changes = {}) => driver.render(useZoneActivityLogger, { ...props, ...changes }) };
 }
+
+test('saved location-service events refresh only the active review and detach when the screen unmounts',async()=>{
+  const h=hookHarness();let refreshed=0;
+  h.render({observeLocations:false,onLogged:()=>{refreshed++;}});await flush();
+  h.emitHealth('other-review');assert.equal(refreshed,0);
+  h.emitHealth('current-active-review');assert.equal(refreshed,1);
+  h.unmount();h.emitHealth('current-active-review');assert.equal(refreshed,1);
+});
 
 test('hook buffers outside/inside changes while outbox initialization is still pending', async () => {
   const capability = deferred();
@@ -376,18 +397,58 @@ test('hook explains missing session before saving, then accepts the same fix whe
   h.unmount();
 });
 
+test('foreground logger accepts coarse confirmed exits, rejects coarse entry and restores the same durable event',async()=>{
+  const h=hookHarness();const timestamp=Date.now()-100;
+  h.render({accuracy:40,timestamp});await flush();
+  assert.equal(h.calls.length,1);assert.equal(h.calls[0][1],'outside');assert.equal(h.calls[0][2].accuracyMetres,40);
+  h.render({assessmentState:'inside',accuracy:40,timestamp:timestamp+1});await flush();
+  assert.equal(h.calls.length,1);
+  h.render({assessmentState:'inside',accuracy:3,timestamp:timestamp+2});await flush();
+  assert.deepEqual(h.calls.map(args=>args[1]),['outside','inside']);h.unmount();
+  const reopened=hookHarness();
+  reopened.storage.set('zavver_zone_outbox_v1:worker-one:current-active-review',JSON.stringify({
+    version:1,confirmed:true,lastObservedAt:timestamp,blocked:false,
+    pending:[{state:'outside',fix:{...fix(timestamp),accuracyMetres:75},attempted:true}],
+  }));
+  reopened.render({assessmentState:'uncertain'});await flush();
+  assert.equal(reopened.calls.length,1);assert.equal(reopened.calls[0][2].accuracyMetres,75);reopened.unmount();
+});
+
 test('hook ignores uncertain, stale and inaccurate observations without consuming their timestamps', async () => {
   const h = hookHarness();
   h.render({ assessmentState: 'uncertain' });
   await flush();
   assert.equal(h.calls.length, 0);
   h.render({ timestamp: Date.now() - 31_000 });
-  h.render({ accuracy: 26 });
+  h.render({ accuracy: 76 });
   await flush();
   assert.equal(h.calls.length, 0);
   h.render();
   await flush();
   assert.equal(h.calls.length, 1);
+  h.unmount();
+});
+
+test('native tracking owns observations so a newer screen fix cannot consume a delayed native timestamp', async () => {
+  const h = hookHarness();
+  h.render({ observeLocations: false });
+  await flush();
+  assert.equal(h.calls.length, 0);
+  const snapshot = JSON.parse([...h.storage.entries()].find(([key]) => key.startsWith('zavver_zone_outbox_v1:'))[1]);
+  assert.equal(snapshot.lastObservedAt, null);
+  h.render({ observeLocations: true });
+  await flush();
+  assert.equal(h.calls.length, 1, 'foreground fallback still works when native collection is unavailable');
+  h.unmount();
+});
+
+test('switching to native tracking discards screen observations buffered during initialization', async () => {
+  const capability = deferred();
+  const h = hookHarness({ supportsZoneEventRetries: () => capability.promise });
+  h.render();await flush();
+  h.render({ observeLocations: false });
+  capability.resolve(true);await flush();
+  assert.equal(h.calls.length, 0);
   h.unmount();
 });
 
@@ -423,7 +484,7 @@ test('iPhone fractional-millisecond fix reaches the real hook, queue and RPC ser
   let refreshes = 0;
   const h = hookHarness({ logZoneTransition: (...args) => audit.service.logZoneTransition(...args) });
   h.render({ latitude: observation.latitude, longitude: observation.longitude, accuracy: 5,
-    timestamp, assessmentState: assessment.state, initialConfirmedState: null, onLogged: () => refreshes++ });
+    timestamp, assessmentState: assessment.state, initialConfirmedState: false, onLogged: () => refreshes++ });
   await flush();
   const request = audit.calls.find((call) => call.name === 'mobile_log_zone_event');
   assert.ok(request, 'confirmed iPhone fix must reach Supabase instead of being rejected as noninteger');
@@ -472,4 +533,15 @@ test('allowing fractional milliseconds still rejects stale, future, nonfinite an
   }
   assert.equal(h.calls.length, 0);
   h.unmount();
+});
+
+test('unknown first confirmation is a durable baseline, never a fabricated entry or exit',async()=>{
+  for(const first of ['inside','outside']) {
+    const h=queueHarness({}, {confirmed:null});const timestamp=Date.now()-100;
+    await h.queue.observe(first,fix(timestamp));await h.queue.flush();
+    assert.equal(h.saved.length,0);assert.equal(h.persisted.at(-1).confirmed,first==='inside');
+    const next=first==='inside'?'outside':'inside';
+    await h.queue.observe(next,fix(timestamp+1));await h.queue.flush();
+    assert.deepEqual(h.saved.map(event=>event.state),[next]);h.queue.detach();
+  }
 });

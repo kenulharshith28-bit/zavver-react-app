@@ -10,7 +10,9 @@ import {
   ZevversScreen,
 } from "../../src/components/ZevversChrome";
 import { loadJobHistoryDetail } from "../../src/services/historyService";
-import { loadInspection } from "../../src/services/inspectionService";
+import { CompletedJobTeam } from "../../src/components/CompletedJobTeam";
+import { CompletedJobActivity } from "../../src/components/CompletedJobActivity";
+import { loadHistoryInspection } from "../../src/services/inspectionService";
 import { styles } from "../../src/styles/HistoryJobDetailsScreen.styles";
 import { colors } from "../../src/styles/zavverTheme";
 import type { HistoryBreak, HistoryDetail } from "../../src/types/history";
@@ -55,13 +57,14 @@ function dateLabel(value: string) {
   });
 }
 
-function timeLabel(value: string | null) {
+function timeLabel(value: string | null, showSeconds = false) {
   if (!value) return "—";
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return "—";
   // Display saved timestamps in the device's local timezone.
   return date.toLocaleTimeString("en-AU", {
     hour: "2-digit", minute: "2-digit", hour12: true,
+    ...(showSeconds ? { second: "2-digit" as const } : {}),
   });
 }
 
@@ -110,7 +113,7 @@ async function fetchInspectionView(
   fallbackCount: number,
 ): Promise<InspectionView> {
   try {
-    const response = await loadInspection(reviewId, type);
+    const response = await loadHistoryInspection(reviewId, type);
     const raw = Array.isArray(response.photos) ? response.photos : [];
     const photos = raw.map(normalizePhoto).filter((photo): photo is Photo => photo !== null);
     return {
@@ -207,7 +210,7 @@ function InspectionCard({
         <View style={styles.emptyGallery}>
           <Ionicons color={colors.muted} name="images-outline" size={20} />
           <Text style={styles.galleryNotice}>
-            {visibleCount === 0
+            {state.error ? state.error : visibleCount === 0
               ? "No inspection photos saved"
               : "Photos saved, but previews aren't available yet."}
           </Text>
@@ -389,6 +392,10 @@ function HistoryJobDetails({ reviewId }: { reviewId: string | undefined }) {
               <Text style={styles.totalValue}>{hoursLabel(detail.job.workingHours)}</Text>
             </View>
           </Card>
+
+          <CompletedJobTeam key={detail.job.reviewId} reviewId={detail.job.reviewId} />
+
+          <CompletedJobActivity reviewId={detail.job.reviewId} initialLogs={detail.activityLogs ?? []} />
 
           <InspectionCard
             type="pre"

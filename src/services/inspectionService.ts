@@ -36,12 +36,15 @@ async function requireToken() {
   return token;
 }
 
-async function callInspectionFunction<T>(payload: Record<string, unknown>): Promise<T> {
+async function callInspectionFunction<T>(
+  payload: Record<string, unknown>,
+  functionName = FUNCTION_NAME,
+): Promise<T> {
   const action = String(payload.action ?? "unknown");
 
   console.log("[Inspection] Calling:", action);
 
-  const { data, error } = await supabase.functions.invoke(FUNCTION_NAME, {
+  const { data, error } = await supabase.functions.invoke(functionName, {
     body: {
       ...payload,
       token: await requireToken(),
@@ -122,6 +125,18 @@ export async function loadInspection(
     reviewId,
     inspectionType,
   });
+}
+
+/** Completed reviews use history access, independent of current project roles. */
+export async function loadHistoryInspection(
+  reviewId: string,
+  inspectionType: InspectionType,
+): Promise<InspectionData> {
+  return callInspectionFunction<InspectionData>({
+    action: "list",
+    reviewId,
+    inspectionType,
+  }, "mobile-history-inspection");
 }
 
 async function createUploadTicket(

@@ -12,14 +12,13 @@ import {
   ZevversScreen,
 } from "../../../src/components/ZevversChrome";
 import {
-  stopBackgroundGPS,
-} from "../../../src/services/backgroundLocationService";
-import {
+  endTimesheet,
   finishTimesheet,
   loadTimesheetByReview,
 } from "../../../src/services/timesheetService";
 import { styles } from "../../../src/styles/CompleteJobScreen.styles";
 import { colors } from "../../../src/styles/zavverTheme";
+import { activityEventLabel } from "../../../src/utils/zoneActivity";
 import type {
   TimesheetActivityLog,
   TimesheetData,
@@ -62,10 +61,6 @@ function formatHours(value: number) {
   })}h`;
 }
 
-function normaliseEventType(value: string) {
-  return value.replace(/_/g, " ").replace(/\b\w/g, (letter) => letter.toUpperCase());
-}
-
 function logTone(log: TimesheetActivityLog) {
   if (log.eventType.toLowerCase().includes("break")) {
     return "break";
@@ -90,6 +85,7 @@ export default function CompleteJobScreen() {
   const [error, setError] = useState("");
   const [status, setStatus] = useState<TimesheetStatus>("Complete");
   const [securityOpen, setSecurityOpen] = useState(false);
+  const isProjectSupervisor = data?.isProjectSupervisor === true;
 
   useEffect(() => {
     let active = true;
@@ -107,7 +103,7 @@ export default function CompleteJobScreen() {
         const result = await loadTimesheetByReview(jobId, occurrenceId, reviewId);
         if (active) {
           setData(result);
-          setStatus(result.review.status ?? "Complete");
+          setStatus(result.isProjectSupervisor ? result.review.status ?? "Complete" : "Complete");
         }
       } catch (caught) {
         if (active) {
@@ -140,23 +136,21 @@ export default function CompleteJobScreen() {
   );
 
   async function handleFinalComplete() {
-    if (!reviewId) {
+    if (!reviewId || !data || data.review.signOutTime || actionLoading) {
       return;
     }
 
     try {
       setActionLoading(true);
       setError("");
-      await finishTimesheet(reviewId, status);
-      await stopBackgroundGPS().catch((caught) => {
-        console.error(
-          "Background GPS stop failed:",
-          caught,
-        );
-      });
+      if (isProjectSupervisor) {
+        await finishTimesheet(reviewId, status);
+      } else {
+        await endTimesheet(reviewId);
+      }
       router.replace("/history");
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unable to complete job.");
+      setError(caught instanceof Error ? caught.message : "Unable to end your shift.");
     } finally {
       setActionLoading(false);
     }
@@ -166,8 +160,8 @@ export default function CompleteJobScreen() {
     <ZevversScreen
       onBack={() => router.back()}
       showBack
-      subtitle="REVIEW AND CONFIRM TIMESHEET"
-      title="Complete Job"
+      subtitle={isProjectSupervisor ? "REVIEW AND CONFIRM TIMESHEET" : "REVIEW AND END YOUR SHIFT"}
+      title={isProjectSupervisor ? "Complete Job" : "End Shift"}
     >
       {loading ? <LoadingState label="Loading completion details..." /> : null}
       {error ? <ErrorState message={error} /> : null}
@@ -228,7 +222,7 @@ export default function CompleteJobScreen() {
                   ]}
                 />
                 <View style={styles.logCopy}>
-                  <Text style={styles.logName}>{normaliseEventType(log.eventType)}</Text>
+                  <Text style={styles.logName}>{activityEventLabel(log)}</Text>
                   <Text style={styles.logNote}>{log.note || "Timesheet activity recorded."}</Text>
                 </View>
                 <Text style={styles.logZone}>
@@ -267,12 +261,14 @@ export default function CompleteJobScreen() {
             })}
           </View>
 
-          <Card>
+          {isProjectSupervisor ? <Card>
             <Text style={styles.sectionTitle}>Completion Status</Text>
             <View style={styles.statusOptions}>
               {(["Complete", "Incomplete"] as TimesheetStatus[]).map((option) => (
                 <Pressable
                   accessibilityRole="button"
+                  accessibilityState={{ selected: status === option, disabled: actionLoading }}
+                  disabled={actionLoading}
                   key={option}
                   onPress={() => setStatus(option)}
                   style={[
@@ -291,13 +287,17 @@ export default function CompleteJobScreen() {
                 </Pressable>
               ))}
             </View>
-          </Card>
+          </Card> : null}
 
           <Card style={styles.notice}>
             <Ionicons color={colors.warning} name="information-circle-outline" size={19} />
             <View style={styles.noticeCopy}>
               <Text style={styles.noticeTitle}>Final confirmation required</Text>
-              <Text style={styles.noticeText}>Review the timesheet details before completing this job.</Text>
+              <Text style={styles.noticeText}>
+                {isProjectSupervisor
+                  ? "Review the timesheet and select whether the job is complete or incomplete."
+                  : "Review your timesheet before ending your shift. The assigned project supervisor records the job completion status."}
+              </Text>
             </View>
           </Card>
 
@@ -312,7 +312,7 @@ export default function CompleteJobScreen() {
             </Pressable>
             <View style={styles.confirmWrap}>
               <GradientButton
-                disabled={actionLoading}
+                disabled={actionLoading || Boolean(data.review.signOutTime)}
                 icon="checkmark"
                 label="CONFIRM"
                 onPress={() => setSecurityOpen(true)}
@@ -346,7 +346,9 @@ export default function CompleteJobScreen() {
             </Text>
             <View style={styles.securityNote}>
               <Ionicons color={colors.tealDark} name="shield-checkmark-outline" size={17} />
-              <Text style={styles.securityNoteText}>Confirm this before completing the job.</Text>
+              <Text style={styles.securityNoteText}>
+                {isProjectSupervisor ? "Confirm this before completing the job." : "Confirm this before ending your shift."}
+              </Text>
             </View>
             <View style={styles.securityActions}>
               <Pressable
@@ -364,7 +366,7 @@ export default function CompleteJobScreen() {
                 style={styles.securityYes}
               >
                 <Text style={styles.securityYesText}>
-                  {actionLoading ? "COMPLETING..." : "YES, ALL SECURED"}
+                  {actionLoading ? (isProjectSupervisor ? "COMPLETING..." : "ENDING SHIFT...") : "YES, ALL SECURED"}
                 </Text>
               </Pressable>
             </View>

@@ -16,7 +16,7 @@ import { getHomeData } from "../src/services/homeService";
 import { styles } from "../src/styles/HomeScreen.styles";
 import { colors } from "../src/styles/zavverTheme";
 import type { HomeData, HomeJob } from "../src/types/home";
-import { getCurrentUsername } from "../src/utils/currentUser";
+import { getMobileSessionToken } from "../src/utils/currentUser";
 
 function formatHomeDate() {
   return new Date().toLocaleDateString("en-AU", {
@@ -278,14 +278,14 @@ export default function HomeScreen() {
     setError("");
 
     try {
-      const username = await getCurrentUsername();
+      const token = await getMobileSessionToken();
 
-      if (!username) {
+      if (!token) {
         router.replace("/login");
         return;
       }
 
-      setData(await getHomeData(username));
+      setData(await getHomeData(token));
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Unable to load Home.");
     } finally {
@@ -378,17 +378,6 @@ export default function HomeScreen() {
 
   const headerRight = (
     <View style={styles.headerActions}>
-      <Pressable
-        accessibilityRole="button"
-        style={styles.roundButton}
-      >
-        <Ionicons
-          color={colors.navy}
-          name="notifications-outline"
-          size={18}
-        />
-        <View style={styles.notificationDot} />
-      </Pressable>
       <View style={styles.headerMenuAnchor}>
         <Pressable
           accessibilityRole="button"

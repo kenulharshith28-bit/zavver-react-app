@@ -2,7 +2,7 @@
   "expo": {
     "name": "zavver-mobile-native",
     "slug": "zavver-mobile-native",
-    "version": "1.0.0",
+    "version": "1.0.2",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
     "scheme": "zavvermobilenative",
@@ -16,6 +16,7 @@
         "NSLocationAlwaysAndWhenInUseUsageDescription": "Zevvers tracks location during active cleaning shifts, including when the screen is locked.",
         "NSLocationAlwaysUsageDescription": "Zevvers tracks location during active cleaning shifts, including when the screen is locked.",
         "UIBackgroundModes": [
+          "location",
           "location"
         ]
       }
@@ -28,7 +29,19 @@
         "monochromeImage": "./assets/images/android-icon-monochrome.png"
       },
       "predictiveBackGestureEnabled": false,
-      "package": "com.expoharshith.zavvermobilenative"
+      "package": "com.expoharshith.zavvermobilenative",
+      "permissions": [
+        "android.permission.ACCESS_COARSE_LOCATION",
+        "android.permission.ACCESS_FINE_LOCATION",
+        "android.permission.ACCESS_BACKGROUND_LOCATION",
+        "android.permission.FOREGROUND_SERVICE",
+        "android.permission.FOREGROUND_SERVICE_LOCATION",
+        "android.permission.ACCESS_COARSE_LOCATION",
+        "android.permission.ACCESS_FINE_LOCATION",
+        "android.permission.ACCESS_BACKGROUND_LOCATION",
+        "android.permission.FOREGROUND_SERVICE",
+        "android.permission.FOREGROUND_SERVICE_LOCATION"
+      ]
     },
     "web": {
       "output": "static",
@@ -49,11 +62,13 @@
       [
         "expo-splash-screen",
         {
-          "backgroundColor": "#208AEF",
-          "image": "./assets/images/splash-icon.png",
-          "imageWidth": 76
+          "backgroundColor": "#258BE3",
+          "image": "./assets/images/zavvers-splash.png",
+          "imageWidth": 260,
+          "resizeMode": "contain"
         }
-      ]
+      ],
+      "expo-sharing"
     ],
     "experiments": {
       "reactCompiler": true
@@ -63,6 +78,12 @@
       "eas": {
         "projectId": "2cc98789-f724-4e22-9f08-baca4767e338"
       }
+    },
+    "runtimeVersion": {
+      "policy": "appVersion"
+    },
+    "updates": {
+      "url": "https://u.expo.dev/2cc98789-f724-4e22-9f08-baca4767e338"
     }
   }
 }

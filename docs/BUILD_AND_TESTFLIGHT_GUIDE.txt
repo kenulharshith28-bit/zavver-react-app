@@ -1,0 +1,249 @@
+ZAVVERS - TERMINAL GUIDE FOR TESTFLIGHT AND ANDROID APK BUILDS
+Prepared: 11 November 2026 (Asia/Colombo)
+
+WHAT HAPPENS WHEN WE BUILD
+
+Editing the project updates the source files on this computer. It does not
+change an app already installed on a phone.
+
+EAS Build uploads the current project, compiles it on Expo's cloud servers,
+and signs the native application. For iOS, EAS Submit then uploads the signed
+app to App Store Connect for TestFlight. For Android, the preview profile
+produces an APK that you can download and install directly.
+
+These terminal commands work from Windows. The cloud iOS build does not need
+Xcode installed on this computer.
+
+1. OPEN THE PROJECT IN POWERSHELL
+
+Set-Location -LiteralPath 'C:\Gencey Global Compnay\Zavver Application\Zavver-Application\zavver-mobile-native'
+
+On a new computer, install the project's locked dependencies first:
+
+npm ci
+
+This restores package-lock.json. When adding a new Expo/native package, use
+npx expo install <package> so Expo can select a compatible version.
+
+This project currently uses Expo SDK 58 and app version 1.0.1.
+
+2. CHECK THE EXPO ACCOUNT
+
+npx eas-cli@latest whoami
+
+If you are not logged in, run this once and complete the login:
+
+npx eas-cli@latest login
+
+The release used the already authenticated expoharshith account and the
+existing EAS project. We did not create another app or Expo project.
+
+3. RUN THE CHECKS BEFORE STARTING A CLOUD BUILD
+
+npx expo lint
+npx tsc --noEmit
+node --test tests/*.test.cjs
+
+The first command checks application lint rules. The second checks TypeScript
+without producing a build. The last runs automated tests. Some database tests
+need a separately configured database and may be skipped.
+
+For an additional local production JavaScript/Hermes bundle check:
+
+$bundleCheck = Join-Path $env:TEMP ('zavver-bundle-check-' + [guid]::NewGuid().ToString('N'))
+npx expo export --platform ios --output-dir $bundleCheck
+
+For Android, use --platform android instead. A local export checks bundling;
+it does not create a signed IPA/APK or start an EAS cloud build.
+
+4. VERIFY THE BACKEND ENVIRONMENT
+
+The production iOS profile uses the production EAS environment:
+
+npx eas-cli@latest env:exec production "node scripts/validate-build-env.cjs" --non-interactive
+
+The Android preview profile uses the preview EAS environment:
+
+npx eas-cli@latest env:exec preview "node scripts/validate-build-env.cjs" --non-interactive
+
+The validator checks that EXPO_PUBLIC_SUPABASE_URL and
+EXPO_PUBLIC_SUPABASE_ANON_KEY are configured appropriately. These variables
+must exist in the selected EAS environment; .env.local is excluded from the
+uploaded source archive. This guide contains no private signing keys or
+passwords. Keep those out of source control.
+
+5. HOW THE IOS TESTFLIGHT RELEASE WAS CREATED
+
+The app version was changed from 1.0.0 to 1.0.1 in app.json, with matching
+package.json and package-lock.json version metadata. The project upgraded
+from SDK 57 to SDK 58, which requires a new native build.
+
+runtimeVersion uses the appVersion policy. Version 1.0.1 therefore has its
+own update runtime, separate from the old 1.0.0 SDK 57 build.
+
+The existing eas.json production profile already had:
+
+- distribution: store
+- environment: production
+- credentialsSource: remote
+- autoIncrement: true
+- channel: production
+
+cli.appVersionSource is remote. EAS incremented the iOS build number from
+16 to 17. The marketing version (1.0.1) and build number (17) are different
+values. For a future release, update the marketing version when appropriate
+and let the configured autoIncrement manage the next build number.
+
+The existing submission configuration targets the correct Apple app:
+
+submit.production.ios.ascAppId = 6824862197
+ios.bundleIdentifier = com.expoharshith.zavvermobilenative
+
+The command we actually ran was:
+
+npx eas-cli@latest build --platform ios --profile production --auto-submit --non-interactive --no-wait --message "Release 1.0.1: invoice reference and company updates, Expo SDK 58"
+
+What the options mean:
+
+--platform ios: build the iPhone/iPad application.
+--profile production: use the production configuration in eas.json.
+--auto-submit: upload the completed build using submit.production.
+--non-interactive: use the account and credentials already configured.
+--no-wait: return after scheduling; the cloud jobs continue running.
+--message: attach a human-readable label to the build.
+
+EAS reused the remote App Store distribution certificate and provisioning
+profile to sign the app. It reused the App Store Connect upload API key to
+submit it. A first-time setup may require interactive credential setup;
+this project already has those credentials configured.
+
+The command uploaded the current workspace, started one iOS build, and
+scheduled one dependent submission. The submission waited for the signed
+archive, then uploaded it to App Store Connect.
+
+6. THE IOS RELEASE RESULT AND HOW TO MONITOR IT
+
+Version: 1.0.1
+Build number: 17
+Build ID: 8837652b-2370-4ae9-b30a-45eda94eab47
+Submission ID: 29902464-2244-4036-b3fd-aa97e1f2da50
+Verified build status: FINISHED
+Verified submission status: FINISHED
+
+Use these commands to check those existing jobs:
+
+npx eas-cli@latest build:view 8837652b-2370-4ae9-b30a-45eda94eab47
+npx eas-cli@latest submit:view 29902464-2244-4036-b3fd-aa97e1f2da50
+
+Build page:
+https://expo.dev/accounts/expoharshith/projects/zavver-mobile-native/builds/8837652b-2370-4ae9-b30a-45eda94eab47
+
+Submission page:
+https://expo.dev/accounts/expoharshith/projects/zavver-mobile-native/submissions/29902464-2244-4036-b3fd-aa97e1f2da50
+
+TestFlight in App Store Connect:
+https://appstoreconnect.apple.com/apps/6824862197/testflight/ios
+
+FINISHED confirms the build and upload. Apple processes the uploaded binary
+before it becomes available to testers. Processing and phone installation
+have not been independently verified. After processing, open TestFlight on
+the iPhone and install/update to 1.0.1 (17) when it is available to the tester.
+This upload does not automatically release the app publicly on the App Store.
+
+Run the build command once per release. Use build:view and submit:view to
+monitor an existing release. Running build again creates another cloud job
+and can use additional build quota or credits.
+
+7. HOW TO CREATE AN INSTALLABLE ANDROID APK
+
+Use the preview profile for a directly installable APK. This project has:
+
+build.preview.distribution = internal
+build.preview.environment = preview
+build.preview.channel = preview
+build.preview.android.buildType = apk
+build.preview.android.autoIncrement = true
+
+The Android-only autoIncrement setting increases the remote versionCode for
+new APKs. The existing Android signing keystore is reused so the signed app
+can update an installation signed with that same key.
+
+The APK build command is:
+
+npx eas-cli@latest build --platform android --profile preview --non-interactive --no-wait --message "Android APK 1.0.1: latest features and Expo SDK 58"
+
+EAS uploads the project, compiles the Android release, signs it, and provides
+an APK download link when the build finishes. This command does not submit
+anything to Google Play or TestFlight.
+
+The production Android profile creates an AAB for Google Play. The preview
+profile is selected here because you requested an APK for direct installation.
+
+Before starting another Android build, check existing jobs:
+
+npx eas-cli@latest build:list --platform android --limit 3 --non-interactive
+
+After a build is scheduled, copy its actual build ID into this command:
+
+npx eas-cli@latest build:view YOUR_ANDROID_BUILD_ID
+
+Replace YOUR_ANDROID_BUILD_ID with the real ID printed by the build command.
+Build and download results for this request are recorded at the end of this
+file after they are verified.
+
+8. INSTALL THE APK ON AN ANDROID PHONE
+
+Open the finished build's APK download link on the phone. Download the APK,
+allow installation from that browser/file manager when Android asks, and
+install it. You do not need Expo Go or a running Expo development server for
+this standalone preview APK.
+
+Keep the previous app installed when trying the update so its local data
+can be retained. A signing-key mismatch requires investigation before
+uninstalling, because uninstalling can remove saved app data.
+
+Building the artifact verifies compilation, not actual phone behavior. Check
+login, job screens, location permissions/tracking, and invoice preview/PDF on
+a physical Android phone after installing the APK.
+
+OFFICIAL REFERENCES
+
+https://docs.expo.dev/build/automate-submissions/
+https://docs.expo.dev/submit/ios/
+https://docs.expo.dev/build-reference/apk/
+https://docs.expo.dev/build-reference/app-versions/
+https://docs.expo.dev/eas-update/runtime-versions/
+
+CURRENT ANDROID BUILD RESULT
+
+One Android APK build was started for this request.
+Build ID: 6eb5ba06-dd36-40aa-949c-cfde8d802e3b
+App version: 1.0.1
+Android versionCode: 2 (incremented remotely from 1)
+Profile: preview
+Expo SDK: 58
+Build result: FINISHED successfully.
+Completed: 11 November 2026, 6:36 PM (Asia/Colombo).
+The APK was downloaded and its ZIP archive checked for AndroidManifest.xml
+and classes.dex. This verifies the download structure, not phone installation.
+
+Local APK:
+C:\Users\HARSHITH\Downloads\Zavvers-1.0.1-android-vc2-6eb5ba06.apk
+
+File size: 105484851 bytes (approximately 100.6 MiB).
+SHA-256:
+F6A401619E3AFC92F71523807221A638EC6452E0E9A3EE90211DB2D69EAD1468
+
+To calculate the local file's checksum in PowerShell:
+
+Get-FileHash -LiteralPath 'C:\Users\HARSHITH\Downloads\Zavvers-1.0.1-android-vc2-6eb5ba06.apk' -Algorithm SHA256
+
+APK download link:
+https://expo.dev/artifacts/eas/NSRI7AA2wLFzFCoGApMyiBbqa0kNA1DM0BV3eKsg_2I.apk
+
+Monitor this existing build without starting another one:
+
+npx eas-cli@latest build:view 6eb5ba06-dd36-40aa-949c-cfde8d802e3b
+
+Build page:
+https://expo.dev/accounts/expoharshith/projects/zavver-mobile-native/builds/6eb5ba06-dd36-40aa-949c-cfde8d802e3b

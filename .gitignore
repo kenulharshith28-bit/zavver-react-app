@@ -2,6 +2,7 @@
 
 # dependencies
 node_modules/
+package-lock.backup.json
 
 # Expo
 .expo/
@@ -17,6 +18,7 @@ expo-env.d.ts
 *.p12
 *.key
 *.mobileprovision
+credentials.json
 
 # Metro
 .metro-health-check*

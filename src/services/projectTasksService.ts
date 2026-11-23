@@ -10,6 +10,8 @@ import {
 import type {
   CompleteProjectTaskResult,
   ProjectTask,
+  ProjectTaskStatus,
+  ProjectTaskUpdateResult,
 } from "../types/projectTasks";
 
 type RpcResponse<T> = {
@@ -45,7 +47,7 @@ function handleRpcError(
 ): never {
   console.error(
     "Secure project task RPC error:",
-    error,
+    { code: error.code },
   );
 
   const message =
@@ -173,6 +175,15 @@ export async function completeProjectTask(
   projectTaskId: string,
   reviewId: string,
 ): Promise<CompleteProjectTaskResult> {
+  return await setProjectTaskStatus(projectTaskId, reviewId, "completed") as CompleteProjectTaskResult;
+}
+
+export async function setProjectTaskStatus(
+  projectTaskId: string,
+  reviewId: string,
+  status: ProjectTaskStatus,
+): Promise<ProjectTaskUpdateResult> {
+  if (status !== "pending" && status !== "completed") throw new Error("Invalid task status.");
   const token =
     await requireToken();
 
@@ -180,7 +191,7 @@ export async function completeProjectTask(
     data,
     error,
   } = await supabase.rpc(
-    "mobile_complete_project_task",
+    status === "completed" ? "mobile_complete_project_task" : "mobile_uncomplete_project_task",
     {
       p_token:
         token,
@@ -198,15 +209,19 @@ export async function completeProjectTask(
   }
 
   const response =
-    data as RpcResponse<CompleteProjectTaskResult>;
+    data as RpcResponse<ProjectTaskUpdateResult>;
 
   if (
-    !response.success ||
-    !response.data
+    !response?.success ||
+    !response.data ||
+    response.data.taskId !== projectTaskId ||
+    response.data.completedByCurrentUser !== (status === "completed") ||
+    !Array.isArray(response.data.completions) ||
+    response.data.status !== (response.data.completions.length > 0 ? "completed" : "pending")
   ) {
     throw new Error(
-      response.message ??
-      "Unable to complete project task.",
+      response?.message ??
+      "Unable to update project task.",
     );
   }
 

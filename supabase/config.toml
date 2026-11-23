@@ -1,0 +1,5 @@
+project_id = "zavver-mobile-native"
+
+# Mobile sessions are opaque tokens validated by the history-detail RPC.
+[functions.mobile-history-inspection]
+verify_jwt = false

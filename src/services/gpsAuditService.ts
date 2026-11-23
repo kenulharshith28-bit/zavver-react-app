@@ -22,6 +22,15 @@ export class ZoneEventError extends Error {
   }
 }
 
+export async function boundedLocationRequest<T>(request: PromiseLike<T>, timeoutMs: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([Promise.resolve(request), new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error("Location service request timed out.")), timeoutMs);
+    })]);
+  } finally { clearTimeout(timer); }
+}
+
 // Stable across retries/restarts. The backend scopes this to review and staff.
 export function zoneEventKey(state: ConfirmedZoneState, fix: GPSFix) {
   return `v1:${fix.timestamp}:${state}`;
@@ -29,7 +38,7 @@ export function zoneEventKey(state: ConfirmedZoneState, fix: GPSFix) {
 
 export async function supportsZoneEventRetries(): Promise<boolean> {
   try {
-    const { data, error } = await supabase.rpc("mobile_zone_event_capabilities");
+    const { data, error } = await boundedLocationRequest(supabase.rpc("mobile_zone_event_capabilities"), 3000);
     // The first wrapper accepted integer keys only. Decimal GPS times require
     // the follow-up migration before a lost reply can safely be replayed.
     return !error && data?.idempotency_version === 1 && data?.fractional_timestamps === true;
@@ -40,7 +49,7 @@ export async function supportsZoneEventRetries(): Promise<boolean> {
 }
 
 export async function logZoneEvent(input: LogZoneEventInput) {
-  const { data, error } = await supabase.rpc("mobile_log_zone_event", {
+  const { data, error } = await boundedLocationRequest(supabase.rpc("mobile_log_zone_event", {
     p_token: input.token,
     p_review_id: input.reviewId,
     p_event_type: input.eventType,
@@ -48,7 +57,7 @@ export async function logZoneEvent(input: LogZoneEventInput) {
     p_longitude: input.longitude,
     p_inside_zone: input.insideZone,
     p_note: input.note ?? "",
-  });
+  }), 8000);
 
   if (error) {
     // Temporary SQL diagnostic: remove after the missing-column error is fixed.
@@ -118,7 +127,9 @@ export async function logZoneTransition(
     const code = rawCode || undefined;
     const permanent = caught instanceof ZoneEventError ||
       (code != null && !/^(08|40|53|57|PGRST000|PGRST001|PGRST002|PGRST003)/.test(code));
-    const message = caught instanceof ZoneEventError ? caught.message
+    const serverMessage = typeof caught === "object" && caught != null && "message" in caught ? String(caught.message) : "";
+    const expired = /invalid or expired mobile session|mobile session expired/i.test(serverMessage);
+    const message = expired ? "Mobile session expired. Please login again." : caught instanceof ZoneEventError ? caught.message
       : permanent ? "Zone event rejected. Check your session and Timesheet access."
       : canRetry ? "Zone event could not be confirmed. Retrying the same observation."
       : "Zone event could not be confirmed. Automatic retry paused until the idempotency migration is deployed.";

@@ -1,3 +1,5 @@
+import type { SavedActivityLocation } from "./breakLocation";
+
 export type TimesheetBaseRole =
   | "Cleaner"
   | "Supervisor";
@@ -125,7 +127,7 @@ export type TimesheetBreak = {
 };
 
 
-export type TimesheetActivityLog = {
+export type TimesheetActivityLog = SavedActivityLocation & {
   id: string;
 
   jobReviewId: string;

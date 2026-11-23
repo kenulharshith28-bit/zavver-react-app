@@ -14,14 +14,15 @@ import type {
   TimesheetStatus,
 } from "../types/timesheet";
 
-import type {
-  GeoPolygon,
-} from "../types/geo";
-
 import {
+  getVerifiedInsideGPSFix,
   validWorkZone,
   type WorkZone,
 } from "./gpsService";
+import { activateShiftTracking, finishTrackedShift } from "./backgroundLocationService";
+import { measureTimesheetRequest } from "../utils/requestTiming";
+import { breakLocationRpcFields, captureBreakLocation, captureVerifiedBreakEndLocation } from "./breakLocationService";
+import { getScheduledJob, type ScheduledJob } from "./jobDetailsService";
 
 
 type RpcResponse<T> = {
@@ -37,9 +38,9 @@ type RpcResponse<T> = {
    GET SECURE SESSION TOKEN
 ========================================================= */
 
-async function requireToken() {
+async function requireToken(tokenRequest?: Promise<string | null>) {
   const token =
-    await getMobileSessionToken();
+    await (tokenRequest ?? getMobileSessionToken());
 
 
   if (!token) {
@@ -130,15 +131,86 @@ function handleRpcError(
 export async function startOrLoadTimesheet(
   projectId: string,
   occurrenceId: string,
+  options: {
+    scheduledJob?: Promise<ScheduledJob>;
+    sessionToken?: Promise<string | null>;
+    reviewId?: string;
+  } = {},
 ): Promise<TimesheetData> {
-  const token =
-    await requireToken();
+  const tokenRequest = (options.sessionToken ?? measureTimesheetRequest("session", getMobileSessionToken))
+    .catch(() => null);
+  const jobRequest = options.scheduledJob ?? measureTimesheetRequest("workZone", async () =>
+    getScheduledJob(projectId, occurrenceId, await tokenRequest, options.reviewId)
+  );
+  const zoneResult = jobRequest.then(getTimesheetWorkZone).catch(() => null);
+  let result: TimesheetData;
+  let verifiedStartFix: Awaited<ReturnType<typeof getVerifiedInsideGPSFix>> | undefined;
+  if (options.reviewId) {
+    // Opening an existing shift must not create a sign-in or end a break.
+    result = await loadTimesheetByReview(projectId, occurrenceId, options.reviewId, tokenRequest, jobRequest);
+  } else {
+    const [token] = await Promise.all([requireToken(tokenRequest), jobRequest]);
+    const zone = await zoneResult;
+    verifiedStartFix = await measureTimesheetRequest("startGPS", () => getVerifiedInsideGPSFix(zone));
+    result = await startTimesheetRequest(projectId, occurrenceId, token);
+    if (result.review.projectId !== projectId || result.review.occurrenceId !== occurrenceId) {
+      throw new Error("The returned Timesheet does not match the requested project and occurrence.");
+    }
+
+    // Persist the exact GPS observation that authorized the shift start.
+    // The start RPC creates/signs in the review first; this second secure RPC
+    // attaches that same verified fix to the Sign In audit row and creates the
+    // initial zone_enter activity idempotently.
+    const { error: signInGpsError } = await supabase.rpc(
+      "mobile_confirm_sign_in_location",
+      {
+        p_token: token,
+        p_review_id: result.review.id,
+        p_latitude: verifiedStartFix.latitude,
+        p_longitude: verifiedStartFix.longitude,
+        p_gps_accuracy_metres: verifiedStartFix.accuracyMetres,
+        p_gps_observed_at: new Date(verifiedStartFix.timestamp).toISOString(),
+      },
+    );
+
+    if (signInGpsError) {
+      console.error("Sign-in GPS audit error:", signInGpsError);
+      throw new Error(
+        "The shift started, but its verified GPS audit could not be saved. Reopen the job and retry before continuing.",
+      );
+    }
+
+    // Refresh immediately so Sign In + Zone Entry coordinates appear on the
+    // Timesheet without requiring a manual refresh/reopen.
+    const refreshed = await refreshTimesheetRuntime(
+      result.review.id,
+      Promise.resolve(token),
+    );
+    result = {
+      ...result,
+      review: refreshed.review,
+      breaks: refreshed.breaks,
+      activityLogs: refreshed.activityLogs,
+    };
+  }
+  const zone = await zoneResult;
+  await measureTimesheetRequest("trackingActivation", () => activateShiftTracking(result, zone, verifiedStartFix)).catch(() => {
+    console.warn("Active job loaded, but background tracking needs recovery. Reopen the job and retry tracking.");
+  });
+  return result;
+}
+
+async function startTimesheetRequest(
+  projectId: string,
+  occurrenceId: string,
+  token: string,
+): Promise<TimesheetData> {
 
 
   const {
     data,
     error,
-  } = await supabase.rpc(
+  } = await measureTimesheetRequest("startRPC", () => supabase.rpc(
     "mobile_start_or_load_timesheet",
     {
       p_token:
@@ -150,7 +222,7 @@ export async function startOrLoadTimesheet(
       p_occurrence_id:
         occurrenceId,
     },
-  );
+  ));
 
 
   if (error) {
@@ -183,71 +255,22 @@ export async function startOrLoadTimesheet(
    LOAD TIMESHEET WORK ZONE
 ========================================================= */
 
-export async function loadTimesheetWorkZone(
-  projectId: string,
-): Promise<WorkZone | null> {
-  const {
-    data,
-    error,
-  } = await supabase
-    .from(
-      "projects",
-    )
-    .select(`
-      latitude,
-      longitude,
-      zone_radius_m,
-      zone_polygon
-    `)
-    .eq(
-      "id",
-      projectId,
-    )
-    .single();
-
-  if (
-    error ||
-    !data
-  ) {
-    console.error(
-      "Timesheet work-zone load error:",
-      error,
-    );
-
-    throw new Error(
-      "Unable to load work-zone details.",
-    );
-  }
-
+export function getTimesheetWorkZone({ project }: ScheduledJob): WorkZone | null {
   const candidate: WorkZone = {
-    latitude:
-      numberOrNull(
-        data.latitude,
-      ),
-    longitude:
-      numberOrNull(
-        data.longitude,
-      ),
-    radiusMetres:
-      numberOrNull(
-        data.zone_radius_m,
-      ),
-    zonePolygon:
-      data.zone_polygon as GeoPolygon | null,
+    latitude: numberOrNull(project.latitude),
+    longitude: numberOrNull(project.longitude),
+    radiusMetres: numberOrNull(project.zone_radius_m),
+    zonePolygon: project.zone_polygon,
   };
 
-  return validWorkZone(
-    candidate,
-  )
-    ? candidate
-    : null;
+  return validWorkZone(candidate) ? candidate : null;
 }
 
 
 /* =========================================================
    LOAD TIMESHEET BY REVIEW
 
-   Read-only confirmation-page loader.
+   Read-only resume / confirmation-page loader.
    mobile_refresh_timesheet validates the mobile session and
    review ownership before any project details are assembled.
 ========================================================= */
@@ -256,10 +279,14 @@ export async function loadTimesheetByReview(
   projectId: string,
   occurrenceId: string,
   reviewId: string,
+  sessionToken?: Promise<string | null>,
+  scheduledJob?: Promise<ScheduledJob>,
 ): Promise<TimesheetData> {
+  const tokenRequest = sessionToken ?? getMobileSessionToken();
   const runtime =
     await refreshTimesheetRuntime(
       reviewId,
+      tokenRequest,
     );
 
 
@@ -268,11 +295,11 @@ export async function loadTimesheetByReview(
       reviewId ||
     runtime.review.projectId !==
       projectId ||
-    runtime.review.occurrenceId !==
-      occurrenceId
+    (runtime.review.occurrenceId !== null &&
+      runtime.review.occurrenceId !== occurrenceId)
   ) {
     throw new Error(
-      "This completion page does not match your active Timesheet review.",
+      "This Timesheet does not match the selected scheduled job. Reopen it from Jobs.",
     );
   }
 
@@ -288,118 +315,13 @@ export async function loadTimesheetByReview(
   }
 
 
-  const [
-    projectResult,
-    occurrenceResult,
-    assignmentResult,
-  ] = await Promise.all([
-    supabase
-      .from("projects")
-      .select(`
-        id,
-        code,
-        name,
-        project_title,
-        project_type,
-        remarks,
-        address,
-        location
-      `)
-      .eq(
-        "id",
-        projectId,
-      )
-      .single(),
+  const { project, occurrence, isProjectSupervisor } = await (
+    scheduledJob ?? getScheduledJob(projectId, occurrenceId, await tokenRequest, reviewId)
+  );
 
-    supabase
-      .from("project_occurrences")
-      .select(`
-        id,
-        project_id,
-        occurrence_date,
-        start_time,
-        end_time
-      `)
-      .eq(
-        "id",
-        occurrenceId,
-      )
-      .eq(
-        "project_id",
-        projectId,
-      )
-      .single(),
-
-    supabase
-      .from("project_team")
-      .select("is_actual_supervisor")
-      .eq(
-        "project_id",
-        projectId,
-      )
-      .eq(
-        "team_member_id",
-        currentStaff.id,
-      )
-      .maybeSingle(),
-  ]);
-
-
-  if (
-    projectResult.error ||
-    !projectResult.data
-  ) {
-    console.error(
-      "Completion project load error:",
-      projectResult.error,
-    );
-
-    throw new Error(
-      "Unable to load project details.",
-    );
+  if (runtime.review.occurrenceId === null && runtime.review.scheduledDate !== occurrence.occurrence_date) {
+    throw new Error("This Timesheet does not match the selected scheduled job. Reopen it from Jobs.");
   }
-
-
-  if (
-    occurrenceResult.error ||
-    !occurrenceResult.data
-  ) {
-    console.error(
-      "Completion occurrence load error:",
-      occurrenceResult.error,
-    );
-
-    throw new Error(
-      "Unable to load scheduled job details.",
-    );
-  }
-
-
-  if (assignmentResult.error) {
-    console.error(
-      "Completion project role load error:",
-      assignmentResult.error,
-    );
-  }
-
-
-  const project =
-    projectResult.data;
-
-  const occurrence =
-    occurrenceResult.data;
-
-  const isProjectSupervisor =
-    Boolean(
-      assignmentResult.data
-        ?.is_actual_supervisor,
-    ) ||
-    (
-      runtime.review.cleanerId ===
-        null &&
-      runtime.review.supervisorId ===
-        currentStaff.id
-    );
 
 
   return {
@@ -463,26 +385,32 @@ export async function loadTimesheetByReview(
 
 export async function startTimesheetBreak(
   reviewId: string,
+  zone: WorkZone | null = null,
 ): Promise<TimesheetRuntime> {
   const token =
     await requireToken();
+  const location = await captureBreakLocation(reviewId, zone);
 
 
   const {
     data,
     error,
   } = await supabase.rpc(
-    "mobile_start_break",
+    "mobile_start_break_with_gps",
     {
       p_token:
         token,
 
       p_review_id:
         reviewId,
+      ...breakLocationRpcFields(location),
     },
   );
 
 
+  if (error?.code === "PGRST202") {
+    throw new Error("The server does not support break location recording yet. The break change was not confirmed.");
+  }
   if (error) {
     handleRpcError(
       error,
@@ -515,26 +443,32 @@ export async function startTimesheetBreak(
 
 export async function endTimesheetBreak(
   reviewId: string,
+  zone: WorkZone | null,
 ): Promise<TimesheetRuntime> {
   const token =
     await requireToken();
+  const location = await captureVerifiedBreakEndLocation(reviewId, zone);
 
 
   const {
     data,
     error,
   } = await supabase.rpc(
-    "mobile_end_break",
+    "mobile_end_break_with_gps",
     {
       p_token:
         token,
 
       p_review_id:
         reviewId,
+      ...breakLocationRpcFields(location),
     },
   );
 
 
+  if (error?.code === "PGRST202") {
+    throw new Error("The server does not support break location recording yet. The break change was not confirmed.");
+  }
   if (error) {
     handleRpcError(
       error,
@@ -569,6 +503,18 @@ export async function finishTimesheet(
   reviewId: string,
   status: TimesheetStatus,
 ): Promise<TimesheetRuntime> {
+  return finishTrackedShift(reviewId, () => finishTimesheetRequest(reviewId, status));
+}
+
+/** End a team member's own timesheet without exposing a job-status choice.
+ * The existing RPC records ended cleaner reviews as Complete; it updates only
+ * this review, never the project's status or the supervisor's review.
+ */
+export async function endTimesheet(reviewId: string): Promise<TimesheetRuntime> {
+  return finishTimesheet(reviewId, "Complete");
+}
+
+async function finishTimesheetRequest(reviewId: string, status: TimesheetStatus): Promise<TimesheetRuntime> {
   const token =
     await requireToken();
 
@@ -623,15 +569,16 @@ export async function finishTimesheet(
 
 export async function refreshTimesheetRuntime(
   reviewId: string,
+  sessionToken?: Promise<string | null>,
 ): Promise<TimesheetRuntime> {
   const token =
-    await requireToken();
+    await requireToken(sessionToken);
 
 
   const {
     data,
     error,
-  } = await supabase.rpc(
+  } = await measureTimesheetRequest("refreshRPC", () => supabase.rpc(
     "mobile_refresh_timesheet",
     {
       p_token:
@@ -640,7 +587,7 @@ export async function refreshTimesheetRuntime(
       p_review_id:
         reviewId,
     },
-  );
+  ));
 
 
   if (error) {

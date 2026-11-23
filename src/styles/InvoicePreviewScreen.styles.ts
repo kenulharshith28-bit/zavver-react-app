@@ -55,7 +55,7 @@ export const styles = StyleSheet.create({
     letterSpacing: 1.4,
   },
   titleBlock: {
-    alignItems: "flex-end",
+    alignItems: "flex-start",
   },
   invoiceTitle: {
     color: colors.navy,
