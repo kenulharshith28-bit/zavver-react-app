@@ -138,7 +138,8 @@ test('property condition, Anytime schedules and supervisor photo requirements wo
       create table public.project_team(project_id uuid, team_member_id uuid, is_actual_supervisor boolean, created_at timestamptz);
       create table public.project_cleaners(project_id uuid, cleaner_id uuid);
       create table public.project_occurrences(
-        id uuid primary key, project_id uuid, occurrence_date date, start_time text, end_time text
+        id uuid primary key, project_id uuid, occurrence_date date, start_time text, end_time text,
+        is_gps_off boolean not null default false
       );
       create type week_day as enum ('Monday');
       create table public.project_schedule_days(
@@ -162,9 +163,9 @@ test('property condition, Anytime schedules and supervisor photo requirements wo
       insert into public.projects (id, project_coordinator_id) values
         ('${project}', '${otherStaff}'), ('${otherProject}', '${otherStaff}');
       insert into public.project_team values ('${project}', '${staff}', true, now());
-      insert into public.project_occurrences values
-        ('${flexible}', '${project}', '2026-11-23', '08:00', '09:00'),
-        ('${fixed}', '${project}', '2026-11-23', '11:00', '12:00');
+      insert into public.project_occurrences (id, project_id, occurrence_date, start_time, end_time, is_gps_off) values
+        ('${flexible}', '${project}', '2026-11-23', '08:00', '09:00', true),
+        ('${fixed}', '${project}', '2026-11-23', '11:00', '12:00', default);
       insert into public.project_schedule_days values
         ('${project}', 'Monday', '08:00', '09:00', true),
         ('${project}', 'Monday', '11:00', '12:00', false);
@@ -177,6 +178,7 @@ test('property condition, Anytime schedules and supervisor photo requirements wo
       '202611230001_mobile_assigned_schedule.sql',
       '202611230002_mobile_scheduled_job.sql',
       '202611230003_property_condition_anytime.sql',
+      '202612010001_mobile_scheduled_job_gps_off.sql',
     ]) {
       await db.exec(fs.readFileSync(path.join(__dirname, '../supabase/migrations', filename), 'utf8'));
     }
@@ -202,7 +204,12 @@ test('property condition, Anytime schedules and supervisor photo requirements wo
         "select public.mobile_get_scheduled_job('worker-session', $1, $2) as result", [project, occurrence],
       )).rows[0].result;
       assert.equal(details.occurrence.is_any_time, anyTime);
+      assert.equal(details.occurrence.is_gps_off, occurrence === flexible);
     }
+    await assert.rejects(
+      db.query("select public.mobile_get_scheduled_job('other-session', $1, $2)", [project, flexible]),
+      /not assigned/,
+    );
 
     await db.exec(`reset role;
       insert into public.job_reviews (id, project_id, project_coordinator_id, cleaner_id, sign_in_time) values
