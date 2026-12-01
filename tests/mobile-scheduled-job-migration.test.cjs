@@ -178,7 +178,7 @@ test('property condition, Anytime schedules and supervisor photo requirements wo
       '202611230001_mobile_assigned_schedule.sql',
       '202611230002_mobile_scheduled_job.sql',
       '202611230003_property_condition_anytime.sql',
-      '202612010001_mobile_scheduled_job_gps_off.sql',
+      '202612010002_restore_scheduled_job_gps_off.sql',
     ]) {
       await db.exec(fs.readFileSync(path.join(__dirname, '../supabase/migrations', filename), 'utf8'));
     }
