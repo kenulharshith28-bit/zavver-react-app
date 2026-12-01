@@ -218,6 +218,7 @@ export default function TimesheetScreen() {
   const [updatingTaskId, setUpdatingTaskId] = useState<string | null>(null);
   const [workZone, setWorkZone] = useState<WorkZone | null>(null);
   const [inspectionSnapshot, setInspectionSnapshot] = useState<InspectionSummaries | null>(null);
+  const isGpsOff = data?.occurrence.isGpsOff === true;
   const currentTracking = trackingStatus.reviewId === data?.review.id ? trackingStatus : null;
   const trackingEnabled = Boolean(currentTracking?.nativeTaskRunning || currentTracking?.foregroundTracking);
   const liveObservation = liveTrackingObservation(currentTracking);
@@ -362,7 +363,7 @@ export default function TimesheetScreen() {
   }, [inspectionReviewId]));
 
   const timesheetActive = Boolean(
-    data?.review.id && data.review.signInTime && !data.review.signOutTime &&
+    !isGpsOff && data?.review.id && data.review.signInTime && !data.review.signOutTime &&
     trackingStatus.reviewId === data.review.id && !loading,
   );
 
@@ -566,8 +567,8 @@ export default function TimesheetScreen() {
 
     try {
       const runtime = activeBreak
-        ? await endTimesheetBreak(data.review.id, workZone)
-        : await startTimesheetBreak(data.review.id, workZone);
+        ? await endTimesheetBreak(data.review.id, workZone, isGpsOff)
+        : await startTimesheetBreak(data.review.id, workZone, isGpsOff);
       setData((current) => current?.review.id === runtime.review.id ? runtimeIntoData(current, runtime) : current);
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Unable to update break.");
@@ -771,43 +772,45 @@ export default function TimesheetScreen() {
             ) : null}
           </View>
 
-          <Card style={styles.gpsTestCard}>
-            <View style={styles.gpsTestHeader}>
-              <View>
-                <Text style={styles.sectionTitle}>GPS Test</Text>
-                <Text style={styles.sectionHint}>Latitude and longitude</Text>
-              </View>
-              <View
-                style={[
-                  styles.gpsStatusBadge,
-                  gpsStatus === "inside" && styles.gpsStatusInside,
-                  gpsStatus === "outside" && styles.gpsStatusOutside,
-                ]}
-              >
-                <Text
+          {!isGpsOff && (
+            <Card style={styles.gpsTestCard}>
+              <View style={styles.gpsTestHeader}>
+                <View>
+                  <Text style={styles.sectionTitle}>GPS Test</Text>
+                  <Text style={styles.sectionHint}>Latitude and longitude</Text>
+                </View>
+                <View
                   style={[
-                    styles.gpsStatusText,
-                    gpsStatus === "inside" && styles.gpsStatusTextInside,
-                    gpsStatus === "outside" && styles.gpsStatusTextOutside,
+                    styles.gpsStatusBadge,
+                    gpsStatus === "inside" && styles.gpsStatusInside,
+                    gpsStatus === "outside" && styles.gpsStatusOutside,
                   ]}
                 >
-                  {liveGPSStale ? "GPS Stale" : zoneAssessmentLabel(gpsStatus)}
-                </Text>
-              </View>
-            </View>
-
-            <View style={styles.gpsTestGrid}>
-              {gpsTestRows.map((item) => (
-                <View
-                  key={item.label}
-                  style={styles.gpsTestRow}
-                >
-                  <Text style={styles.gpsTestLabel}>{item.label}</Text>
-                  <Text style={styles.gpsTestValue}>{item.value}</Text>
+                  <Text
+                    style={[
+                      styles.gpsStatusText,
+                      gpsStatus === "inside" && styles.gpsStatusTextInside,
+                      gpsStatus === "outside" && styles.gpsStatusTextOutside,
+                    ]}
+                  >
+                    {liveGPSStale ? "GPS Stale" : zoneAssessmentLabel(gpsStatus)}
+                  </Text>
                 </View>
-              ))}
-            </View>
-          </Card>
+              </View>
+
+              <View style={styles.gpsTestGrid}>
+                {gpsTestRows.map((item) => (
+                  <View
+                    key={item.label}
+                    style={styles.gpsTestRow}
+                  >
+                    <Text style={styles.gpsTestLabel}>{item.label}</Text>
+                    <Text style={styles.gpsTestValue}>{item.value}</Text>
+                  </View>
+                ))}
+              </View>
+            </Card>
+          )}
 
           <Card>
             <ProjectTaskChecklist

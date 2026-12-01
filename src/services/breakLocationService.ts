@@ -321,12 +321,12 @@ export async function captureVerifiedBreakEndLocation(
   throw new Error("A fresh GPS reading inside the project zone is required to end your break.");
 }
 
-export function breakLocationRpcFields(location: BreakLocation) {
+export function breakLocationRpcFields(location: BreakLocation | null) {
   return {
-    p_latitude: location.latitude,
-    p_longitude: location.longitude,
-    p_gps_accuracy_metres: location.accuracyMetres,
-    p_gps_observed_at: location.observedAt,
-    p_inside_zone: location.insideZone,
+    p_latitude: location?.latitude ?? null,
+    p_longitude: location?.longitude ?? null,
+    p_gps_accuracy_metres: location?.accuracyMetres ?? null,
+    p_gps_observed_at: location?.observedAt ?? null,
+    p_inside_zone: location?.insideZone ?? null,
   };
 }

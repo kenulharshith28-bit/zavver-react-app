@@ -61,6 +61,7 @@ export type TimesheetOccurrence = {
   startTime: string;
 
   endTime: string;
+  isGpsOff: boolean;
 };
 
 

@@ -35,6 +35,7 @@ export type JobDetailsOccurrence = {
   startTime: string;
   endTime: string;
   isAnyTime: boolean;
+  isGpsOff: boolean;
 };
 
 export type JobDetailsData = {

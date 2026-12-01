@@ -34,6 +34,7 @@ export type ScheduledJob = {
     start_time: string;
     end_time: string;
     is_any_time: boolean;
+    is_gps_off: boolean;
   };
   isProjectSupervisor: boolean;
   members: ProjectTeamMember[] | null;
@@ -130,6 +131,7 @@ export async function getJobDetails(
       startTime: occurrence.start_time,
       endTime: occurrence.end_time,
       isAnyTime: occurrence.is_any_time === true,
+      isGpsOff: occurrence.is_gps_off === true,
     },
     supervisor: team.supervisor,
     cleaners: team.cleaners,

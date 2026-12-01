@@ -159,6 +159,7 @@ export default function JobDetailsScreen() {
   const [teamOpen, setTeamOpen] = useState(false);
   const gpsWatcher = useRef<{ remove: () => void } | null>(null);
 
+  const isGpsOff = details?.occurrence.isGpsOff === true;
   const siteLatitude = numberOrNull(details?.project.latitude);
   const siteLongitude = numberOrNull(details?.project.longitude);
   const allowedRadiusMetres = numberOrNull(details?.project.zoneRadius);
@@ -166,7 +167,7 @@ export default function JobDetailsScreen() {
   const zone = useMemo<WorkZone | null>(() => {
     const project = details?.project;
 
-    if (!project) {
+    if (!project || isGpsOff) {
       return null;
     }
 
@@ -178,7 +179,7 @@ export default function JobDetailsScreen() {
     };
 
     return validWorkZone(candidate) ? candidate : null;
-  }, [details]);
+  }, [details, isGpsOff]);
 
   const displayedGPSDetails: LiveGPSDetails = {
     ...gpsDetails,
@@ -378,8 +379,10 @@ export default function JobDetailsScreen() {
     setStarting(true);
 
     try {
-      const fix = await getVerifiedInsideGPSFix(zone);
-      applyGPSFix(fix);
+      if (!isGpsOff) {
+        const fix = await getVerifiedInsideGPSFix(zone);
+        applyGPSFix(fix);
+      }
 
       router.push({
         pathname: "/jobs/[jobId]/timesheet",
@@ -493,19 +496,17 @@ export default function JobDetailsScreen() {
 
           <LinearGradient
             colors={
-              isInsideRange
-                ? [
-                    "#f1fffc",
-                    "#f2fbff",
-                  ]
-                : [
-                    "#fff4f4",
-                    "#fff9f9",
-                  ]
+              isGpsOff
+                ? [colors.background, colors.surface]
+                : isInsideRange
+                  ? ["#f1fffc", "#f2fbff"]
+                  : ["#fff4f4", "#fff9f9"]
             }
             style={[
               styles.locationCard,
-              isInsideRange ? styles.locationInside : styles.locationOutside,
+              isGpsOff
+                ? { borderColor: colors.border }
+                : isInsideRange ? styles.locationInside : styles.locationOutside,
             ]}
           >
             <View style={styles.locationContent}>
@@ -518,48 +519,58 @@ export default function JobDetailsScreen() {
               </View>
               <View style={styles.locationText}>
                 <Text style={styles.locationTitle}>
-                  {isInsideRange ? "Inside Work Zone" : "Location Not Verified"}
+                  {isGpsOff
+                    ? "Location Tracking Disabled"
+                    : isInsideRange ? "Inside Work Zone" : "Location Not Verified"}
                 </Text>
                 <Text style={styles.locationDistance}>
-                  {!zone
-                    ? "Site coordinates or radius missing - contact the administrator."
-                    : zone.zonePolygon
-                      ? "Polygon work zone active."
-                      : `Allowed work zone radius: ${formatMetres(allowedRadiusMetres).replace(" m", " metres")}.`}
+                  {isGpsOff
+                    ? "GPS tracking has been disabled by the administrator for this job."
+                    : !zone
+                      ? "Site coordinates or radius missing - contact the administrator."
+                      : zone.zonePolygon
+                        ? "Polygon work zone active."
+                        : `Allowed work zone radius: ${formatMetres(allowedRadiusMetres).replace(" m", " metres")}.`}
                 </Text>
-                {gpsMessage ? <Text style={styles.gpsMessage}>{gpsMessage}</Text> : null}
+                {!isGpsOff && gpsMessage ? <Text style={styles.gpsMessage}>{gpsMessage}</Text> : null}
               </View>
-              <View style={styles.rangeMap}>
-                <View style={styles.mapLineOne} />
-                <View style={styles.mapLineTwo} />
-                <View style={styles.sitePin} />
-                <View
-                  style={[
-                    styles.userDot,
-                    isInsideRange ? styles.userInside : styles.userOutside,
-                  ]}
-                />
-              </View>
+              {!isGpsOff && (
+                <View style={styles.rangeMap}>
+                  <View style={styles.mapLineOne} />
+                  <View style={styles.mapLineTwo} />
+                  <View style={styles.sitePin} />
+                  <View
+                    style={[
+                      styles.userDot,
+                      isInsideRange ? styles.userInside : styles.userOutside,
+                    ]}
+                  />
+                </View>
+              )}
             </View>
-            <View style={styles.gpsDetailsGrid}>
-              <View style={styles.gpsRow}>
-                <Text style={styles.gpsLabel}>Distance</Text>
-                <Text style={styles.gpsValue}>
-                  {formatMetres(displayedGPSDetails.distanceMetres)}
-                </Text>
-              </View>
-            </View>
-            <Pressable
-              accessibilityRole="button"
-              onPress={() => void enableLocation()}
-              style={styles.enableLocation}
-            >
-              <Text style={styles.enableLocationText}>Enable Location</Text>
-            </Pressable>
+            {!isGpsOff && (
+              <>
+                <View style={styles.gpsDetailsGrid}>
+                  <View style={styles.gpsRow}>
+                    <Text style={styles.gpsLabel}>Distance</Text>
+                    <Text style={styles.gpsValue}>
+                      {formatMetres(displayedGPSDetails.distanceMetres)}
+                    </Text>
+                  </View>
+                </View>
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={() => void enableLocation()}
+                  style={styles.enableLocation}
+                >
+                  <Text style={styles.enableLocationText}>Enable Location</Text>
+                </Pressable>
+              </>
+            )}
             <GradientButton
-              disabled={starting || !zone || !isInsideRange}
+              disabled={starting || (!isGpsOff && (!zone || !isInsideRange))}
               icon="play"
-              label={starting ? "VERIFYING GPS..." : "START JOB"}
+              label={starting && !isGpsOff ? "VERIFYING GPS..." : "START JOB"}
               onPress={() => void startJob()}
             />
             <Pressable

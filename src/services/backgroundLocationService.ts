@@ -185,6 +185,12 @@ export function stopActiveTracking() {
   return exclusive(async () => { await Promise.all([nativeStop, healthStop]); await stopUnlocked(); });
 }
 
+export function stopTrackingForReview(reviewId: string) {
+  return exclusive(async () => {
+    if ((await loadContext())?.reviewId === reviewId) await stopUnlocked();
+  });
+}
+
 async function startForegroundFallback() {
   if (stopRequested || AppState.currentState !== "active" || foregroundWatcher || foregroundStarting || !status.reviewId) return;
   const generation = foregroundGeneration;

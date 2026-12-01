@@ -103,6 +103,23 @@ test('module-scope task registration, durable context and idempotent active-job 
   await h.service.stopActiveTracking();
 });
 
+test('disabling GPS clears tracking only for the matching review', async () => {
+  const h = harness();
+  await h.start();
+
+  await h.service.stopTrackingForReview('different-review');
+  assert.equal(h.counters().running, true);
+
+  await h.service.stopTrackingForReview(h.data.review.id);
+  assert.equal(h.counters().running, false);
+  assert.equal(h.service.getTrackingStatus().foregroundTracking, false);
+  assert.equal(h.storage.has('zevvers_active_shift_v1'), false);
+  assert.deepEqual(h.healthCalls.at(-1), ['stop', true]);
+
+  await h.service.processBackgroundLocations([fix(Date.now())]);
+  assert.deepEqual(h.sent, []);
+});
+
 test('foreground GPS stays live with native tracking registered without consuming delayed audit transitions',async()=>{
   const h=harness();await h.service.activateShiftTracking(h.data,zone);
   assert.equal(h.service.getTrackingStatus().foregroundTracking,true);

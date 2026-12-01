@@ -19,7 +19,7 @@ import {
   validWorkZone,
   type WorkZone,
 } from "./gpsService";
-import { activateShiftTracking, finishTrackedShift } from "./backgroundLocationService";
+import { activateShiftTracking, finishTrackedShift, stopTrackingForReview } from "./backgroundLocationService";
 import { measureTimesheetRequest } from "../utils/requestTiming";
 import { breakLocationRpcFields, captureBreakLocation, captureVerifiedBreakEndLocation } from "./breakLocationService";
 import { getScheduledJob, type ScheduledJob } from "./jobDetailsService";
@@ -149,49 +149,56 @@ export async function startOrLoadTimesheet(
     // Opening an existing shift must not create a sign-in or end a break.
     result = await loadTimesheetByReview(projectId, occurrenceId, options.reviewId, tokenRequest, jobRequest);
   } else {
-    const [token] = await Promise.all([requireToken(tokenRequest), jobRequest]);
-    const zone = await zoneResult;
-    verifiedStartFix = await measureTimesheetRequest("startGPS", () => getVerifiedInsideGPSFix(zone));
-    result = await startTimesheetRequest(projectId, occurrenceId, token);
+    const [token, scheduledJob] = await Promise.all([requireToken(tokenRequest), jobRequest]);
+    const isGpsOff = scheduledJob.occurrence.is_gps_off === true;
+    if (!isGpsOff) {
+      const zone = await zoneResult;
+      verifiedStartFix = await measureTimesheetRequest("startGPS", () => getVerifiedInsideGPSFix(zone));
+    }
+    result = await startTimesheetRequest(projectId, occurrenceId, token, isGpsOff);
     if (result.review.projectId !== projectId || result.review.occurrenceId !== occurrenceId) {
       throw new Error("The returned Timesheet does not match the requested project and occurrence.");
     }
 
-    // Persist the exact GPS observation that authorized the shift start.
-    // The start RPC creates/signs in the review first; this second secure RPC
-    // attaches that same verified fix to the Sign In audit row and creates the
-    // initial zone_enter activity idempotently.
-    const { error: signInGpsError } = await supabase.rpc(
-      "mobile_confirm_sign_in_location",
-      {
-        p_token: token,
-        p_review_id: result.review.id,
-        p_latitude: verifiedStartFix.latitude,
-        p_longitude: verifiedStartFix.longitude,
-        p_gps_accuracy_metres: verifiedStartFix.accuracyMetres,
-        p_gps_observed_at: new Date(verifiedStartFix.timestamp).toISOString(),
-      },
-    );
-
-    if (signInGpsError) {
-      console.error("Sign-in GPS audit error:", signInGpsError);
-      throw new Error(
-        "The shift started, but its verified GPS audit could not be saved. Reopen the job and retry before continuing.",
+    if (verifiedStartFix) {
+      // Attach the exact verified fix to Sign In and create the initial Zone Entry.
+      const { error: signInGpsError } = await supabase.rpc(
+        "mobile_confirm_sign_in_location",
+        {
+          p_token: token,
+          p_review_id: result.review.id,
+          p_latitude: verifiedStartFix.latitude,
+          p_longitude: verifiedStartFix.longitude,
+          p_gps_accuracy_metres: verifiedStartFix.accuracyMetres,
+          p_gps_observed_at: new Date(verifiedStartFix.timestamp).toISOString(),
+        },
       );
-    }
 
-    // Refresh immediately so Sign In + Zone Entry coordinates appear on the
-    // Timesheet without requiring a manual refresh/reopen.
-    const refreshed = await refreshTimesheetRuntime(
-      result.review.id,
-      Promise.resolve(token),
-    );
-    result = {
-      ...result,
-      review: refreshed.review,
-      breaks: refreshed.breaks,
-      activityLogs: refreshed.activityLogs,
-    };
+      if (signInGpsError) {
+        console.error("Sign-in GPS audit error:", signInGpsError);
+        throw new Error(
+          "The shift started, but its verified GPS audit could not be saved. Reopen the job and retry before continuing.",
+        );
+      }
+
+      // Refresh immediately so the saved GPS audit appears on the Timesheet.
+      const refreshed = await refreshTimesheetRuntime(
+        result.review.id,
+        Promise.resolve(token),
+      );
+      result = {
+        ...result,
+        review: refreshed.review,
+        breaks: refreshed.breaks,
+        activityLogs: refreshed.activityLogs,
+      };
+    }
+  }
+  if (result.occurrence.isGpsOff) {
+    await stopTrackingForReview(result.review.id).catch(() => {
+      console.warn("Could not clear previous location tracking for this shift.");
+    });
+    return result;
   }
   const zone = await zoneResult;
   await measureTimesheetRequest("trackingActivation", () => activateShiftTracking(result, zone, verifiedStartFix)).catch(() => {
@@ -204,6 +211,7 @@ async function startTimesheetRequest(
   projectId: string,
   occurrenceId: string,
   token: string,
+  isGpsOff: boolean,
 ): Promise<TimesheetData> {
 
 
@@ -233,7 +241,9 @@ async function startTimesheetRequest(
 
 
   const response =
-    data as RpcResponse<TimesheetData>;
+    data as RpcResponse<Omit<TimesheetData, "occurrence"> & {
+      occurrence: Omit<TimesheetData["occurrence"], "isGpsOff">;
+    }>;
 
 
   if (
@@ -247,7 +257,10 @@ async function startTimesheetRequest(
   }
 
 
-  return response.data;
+  return {
+    ...response.data,
+    occurrence: { ...response.data.occurrence, isGpsOff },
+  };
 }
 
 
@@ -255,7 +268,8 @@ async function startTimesheetRequest(
    LOAD TIMESHEET WORK ZONE
 ========================================================= */
 
-export function getTimesheetWorkZone({ project }: ScheduledJob): WorkZone | null {
+export function getTimesheetWorkZone({ project, occurrence }: ScheduledJob): WorkZone | null {
+  if (occurrence.is_gps_off === true) return null;
   const candidate: WorkZone = {
     latitude: numberOrNull(project.latitude),
     longitude: numberOrNull(project.longitude),
@@ -368,6 +382,7 @@ export async function loadTimesheetByReview(
         occurrence.start_time,
       endTime:
         occurrence.end_time,
+      isGpsOff: occurrence.is_gps_off === true,
     },
     review:
       runtime.review,
@@ -386,10 +401,11 @@ export async function loadTimesheetByReview(
 export async function startTimesheetBreak(
   reviewId: string,
   zone: WorkZone | null = null,
+  isGpsOff = false,
 ): Promise<TimesheetRuntime> {
   const token =
     await requireToken();
-  const location = await captureBreakLocation(reviewId, zone);
+  const location = isGpsOff ? null : await captureBreakLocation(reviewId, zone);
 
 
   const {
@@ -444,10 +460,11 @@ export async function startTimesheetBreak(
 export async function endTimesheetBreak(
   reviewId: string,
   zone: WorkZone | null,
+  isGpsOff = false,
 ): Promise<TimesheetRuntime> {
   const token =
     await requireToken();
-  const location = await captureVerifiedBreakEndLocation(reviewId, zone);
+  const location = isGpsOff ? null : await captureVerifiedBreakEndLocation(reviewId, zone);
 
 
   const {

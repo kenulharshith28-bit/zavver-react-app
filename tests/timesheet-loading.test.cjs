@@ -4,17 +4,18 @@ const createLoader = require('./helpers/load-ts.cjs');
 const flush = () => new Promise(resolve => setImmediate(resolve));
 const deferred = () => { let resolve; const promise = new Promise(done => {resolve=done;}); return {promise,resolve}; };
 const zone = {latitude:7.4,longitude:80.6,radiusMetres:10,zonePolygon:null};
-const scheduledJobForZone = workZone => ({
+const scheduledJobForZone = (workZone, isGpsOff = false) => ({
   project: {id:'project-one', name:'Project', latitude:workZone?.latitude, longitude:workZone?.longitude,
     zone_radius_m:workZone?.radiusMetres, zone_polygon:workZone?.zonePolygon ?? null},
-  occurrence: {id:'occurrence-one', occurrence_date:'2026-10-22'},
+  occurrence: {id:'occurrence-one', occurrence_date:'2026-10-22', is_gps_off:isGpsOff},
   isProjectSupervisor:false,
 });
 
 function harness() {
-  const calls=[],tracking=[];
+  const calls=[],tracking=[],stoppedTracking=[];
   let token='fixture-private-token',zoneBarrier=null,rpcBarrier=null,positionRequests=0,zoneRequests=0,tokenRequests=0;
   let latitude=7.4,accuracy=3,confirmError=null;
+  let isGpsOff=false, workZone=zone, locationChecks=0, hasLocation=true;
   let legacyCandidates=[{id:'occurrence-one'}],legacyError=null,legacyChecks=0;
   const staff={id:'worker-one',name:'Cleaner',role:'Cleaner',hourlyRate:20};
   const review={id:'review-one',projectId:'project-one',occurrenceId:'occurrence-one',cleanerId:staff.id,
@@ -23,8 +24,9 @@ function harness() {
   const {load,logs}=createLoader({
     '@react-native-async-storage/async-storage':{getItem:async()=>null},
     'expo-location':{
-      Accuracy:{BestForNavigation:6},hasServicesEnabledAsync:async()=>true,
-      getForegroundPermissionsAsync:async()=>({granted:true}),enableNetworkProviderAsync:async()=>{},
+      Accuracy:{BestForNavigation:6},hasServicesEnabledAsync:async()=>{locationChecks++;return hasLocation;},
+      getForegroundPermissionsAsync:async()=>{locationChecks++;return {granted:hasLocation};},
+      enableNetworkProviderAsync:async()=>{},
       getCurrentPositionAsync:async()=>{positionRequests++;return {timestamp:Date.now(),coords:{latitude,longitude:80.6,accuracy}};},
       getLastKnownPositionAsync:async()=>({timestamp:Date.now(),coords:{latitude,longitude:80.6,accuracy}}),
       watchPositionAsync:async(_options,callback)=>{callback({timestamp:Date.now(),coords:{latitude,longitude:80.6,accuracy}});return{remove(){}};},
@@ -34,7 +36,9 @@ function harness() {
     },
     './backgroundLocationService':{
       getTrackingStatus:()=>({lastLocation:null}),
-      activateShiftTracking:async(...args)=>{tracking.push(args);},finishTrackedShift:async(id,request)=>request(),
+      activateShiftTracking:async(...args)=>{tracking.push(args);},
+      stopTrackingForReview:async(id)=>{stoppedTracking.push(id);},
+      finishTrackedShift:async(id,request)=>request(),
     },
     '../lib/supabase':{supabase:{
       rpc:async(name,args)=>{calls.push({name,args});
@@ -48,7 +52,7 @@ function harness() {
                 'This older Timesheet is not linked to a unique scheduled job.' : null;
             if(message) return {data:null,error:{code:'P0001',message}};
           }
-          return {data:scheduledJobForZone(zone),error:null};
+          return {data:scheduledJobForZone(workZone,isGpsOff),error:null};
         }
         if(rpcBarrier)await rpcBarrier;
         if(name==='mobile_confirm_sign_in_location')return{data:{success:!confirmError},error:confirmError};
@@ -57,8 +61,11 @@ function harness() {
     }},
   });
   return {service:load('src/services/timesheetService.ts'),getScheduledJob:load('src/services/jobDetailsService.ts').getScheduledJob,
-    gps:load('src/services/gpsService.ts'),logs,calls,tracking,review,
+    gps:load('src/services/gpsService.ts'),logs,calls,tracking,stoppedTracking,review,
     counters:()=>({zoneRequests,tokenRequests,positionRequests,legacyChecks}),setZoneBarrier:value=>{zoneBarrier=value;},
+    locationChecks:()=>locationChecks,
+    setGpsOff:(value,nextZone)=>{isGpsOff=value;workZone=nextZone;},
+    disableLocation:()=>{hasLocation=false;},
     setLegacyCandidates:(value,error=null)=>{legacyCandidates=value;legacyError=error;},
     setConfirmError:value=>{confirmError=value;},
     setRpcBarrier:value=>{rpcBarrier=value;},setToken:value=>{token=value;},setPosition:(lat,acc=3)=>{latitude=lat;accuracy=acc;}};
@@ -186,6 +193,58 @@ test('a failed sign-in GPS save reports the partial start without replaying the 
     scheduledJob:Promise.resolve(scheduledJobForZone(zone)),
   }),/shift started.*GPS audit could not be saved/);
   assert.deepEqual(h.calls.map(call=>call.name),['mobile_start_or_load_timesheet','mobile_confirm_sign_in_location']);
+});
+
+test('GPS-off occurrences start without a zone, location access or an inside reading', async () => {
+  for (const workZone of [null, zone]) {
+    const h = harness();
+    h.setGpsOff(true, workZone);
+    h.setPosition(40);
+    if (!workZone) h.disableLocation();
+
+    const result = await h.service.startOrLoadTimesheet('project-one', 'occurrence-one');
+
+    assert.equal(result.occurrence.isGpsOff, true);
+    assert.deepEqual(h.calls.map(call => call.name), [
+      'mobile_get_scheduled_job', 'mobile_start_or_load_timesheet',
+    ]);
+    assert.deepEqual(h.calls[1].args, {
+      p_token: 'fixture-private-token', p_project_id: 'project-one', p_occurrence_id: 'occurrence-one',
+    });
+    assert.equal(h.locationChecks(), 0);
+    assert.equal(h.counters().positionRequests, 0);
+    assert.deepEqual(h.tracking, []);
+    assert.deepEqual(h.stoppedTracking, [result.review.id]);
+  }
+});
+
+test('an existing GPS-off Timesheet reopens and starts and ends breaks with null GPS', async () => {
+  const h = harness();
+  h.setGpsOff(true, null);
+  h.disableLocation();
+
+  const result = await h.service.startOrLoadTimesheet('project-one', 'occurrence-one', {
+    reviewId: 'review-one',
+  });
+  const { review, occurrence } = result;
+  assert.equal(occurrence.isGpsOff, true);
+  await h.service.startTimesheetBreak(review.id, null, occurrence.isGpsOff);
+  await h.service.endTimesheetBreak(review.id, null, occurrence.isGpsOff);
+
+  assert.deepEqual(h.calls.map(call => call.name), [
+    'mobile_get_scheduled_job', 'mobile_refresh_timesheet',
+    'mobile_start_break_with_gps', 'mobile_end_break_with_gps',
+  ]);
+  for (const call of h.calls.slice(2)) {
+    assert.deepEqual(call.args, {
+      p_token: 'fixture-private-token', p_review_id: review.id,
+      p_latitude: null, p_longitude: null, p_gps_accuracy_metres: null,
+      p_gps_observed_at: null, p_inside_zone: null,
+    });
+  }
+  assert.equal(h.locationChecks(), 0);
+  assert.deepEqual(h.tracking, []);
+  assert.deepEqual(h.stoppedTracking, [review.id]);
 });
 
 test('ending a break requires verified Inside GPS before any resume RPC',async t=>{
