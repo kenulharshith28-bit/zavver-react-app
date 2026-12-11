@@ -72,6 +72,9 @@ export async function getScheduledJob(
       typeof job.isProjectSupervisor !== "boolean") {
     throw new Error("Unable to load the scheduled job.");
   }
+  if (typeof job.occurrence.is_gps_off !== "boolean") {
+    throw new Error("The scheduled job service is missing the GPS setting. Apply the latest Supabase migration.");
+  }
   return job;
 }
 
@@ -131,7 +134,7 @@ export async function getJobDetails(
       startTime: occurrence.start_time,
       endTime: occurrence.end_time,
       isAnyTime: occurrence.is_any_time === true,
-      isGpsOff: occurrence.is_gps_off === true,
+      isGpsOff: occurrence.is_gps_off,
     },
     supervisor: team.supervisor,
     cleaners: team.cleaners,

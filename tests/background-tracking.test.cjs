@@ -50,7 +50,7 @@ function harness(storage = new Map()) {
       rpc:async name=>{
         if(name==='mobile_get_scheduled_job') return {data:{
           project:{id:'project-one',latitude:7.4,longitude:80.6,zone_radius_m:10,zone_polygon:null},
-          occurrence:{id:'occurrence-one'},isProjectSupervisor:false,
+          occurrence:{id:'occurrence-one',is_gps_off:false},isProjectSupervisor:false,
         },error:null};
         if(refreshBarrier)await refreshBarrier;
         return {data:{success:true,data:name==='mobile_start_or_load_timesheet'?data:

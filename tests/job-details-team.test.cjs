@@ -6,7 +6,7 @@ function harness(overrides = {}) {
   const calls = [];
   const data = {
     project: {id: 'project-one', project_coordinator_id: 'old-supervisor', location: 'Saved address'},
-    occurrence: {id: 'occurrence-one', occurrence_date: '2026-10-23'},
+    occurrence: {id: 'occurrence-one', occurrence_date: '2026-10-23', is_gps_off: false},
     isProjectSupervisor: false,
     members: [
       {id: 'lead', name: 'Project lead', role: 'Supervisor', baseRole: 'Cleaner'},
@@ -44,6 +44,17 @@ test('Job Details tolerates empty teams and filters invalid staff records as gui
     const result = await harness({data: {members}}).get();
     assert.equal(result.supervisor, null); assert.deepEqual(result.cleaners, []);
     assert.equal(result.project.supervisorId, 'old-supervisor');
+  }
+});
+
+test('Job Details preserves boolean GPS settings and rejects missing or invalid settings', async () => {
+  const getWithOccurrence = occurrence => harness({data: {occurrence: {id: 'occurrence-one', ...occurrence}}}).get();
+  for (const is_gps_off of [true, false]) {
+    const result = await getWithOccurrence({is_gps_off});
+    assert.equal(result.occurrence.isGpsOff, is_gps_off);
+  }
+  for (const occurrence of [{}, {is_gps_off: null}, {is_gps_off: 'true'}]) {
+    await assert.rejects(getWithOccurrence(occurrence), /missing the GPS setting.*latest Supabase migration/);
   }
 });
 

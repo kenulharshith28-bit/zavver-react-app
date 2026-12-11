@@ -158,7 +158,7 @@ function roleService(assignment, roleError = null) {
         if (name === 'mobile_get_scheduled_job') {
           if (roleError) return {data:null,error:roleError};
           if (!assignment) return {data:null,error:{code:'P0001',message:'You are not assigned to this project.'}};
-          return {data:{project:{id:'project'},occurrence:{id:'occurrence'},
+          return {data:{project:{id:'project'},occurrence:{id:'occurrence',is_gps_off:false},
             isProjectSupervisor:assignment.is_actual_supervisor},error:null};
         }
         return {data:{success:true,data:runtime},error:null};
