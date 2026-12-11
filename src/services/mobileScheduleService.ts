@@ -1,5 +1,6 @@
 import { supabase } from "../lib/supabase";
 import type { HomeStaff } from "../types/home";
+import { normalizeMobileRole } from "../utils/mobileRole";
 
 type ScheduledJob = {
   occurrenceId: string;
@@ -39,5 +40,9 @@ export async function getAssignedSchedule(token: string, fromDate?: string): Pro
     throw new Error("Unable to load your assigned schedule.");
   }
 
-  return data;
+  // Normalize only the base profile role. Do not change job assignment flags.
+  return {
+    ...data,
+    staff: { ...data.staff, role: normalizeMobileRole(data.staff.role) },
+  };
 }
