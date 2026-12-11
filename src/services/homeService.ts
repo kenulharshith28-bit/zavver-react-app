@@ -31,9 +31,15 @@ export async function getHomeData(token: string): Promise<HomeData> {
     isProjectSupervisor: job.isProjectSupervisor,
   }));
 
+  // Completed jobs belong in History, not on Home.
+  // Keep the underlying project/occurrence/review records unchanged.
+  const visibleHomeJobs = homeJobs.filter(
+    (job) => job.status !== "completed",
+  );
+
   return {
     staff,
-    todayJobs: homeJobs.filter((job) => job.date === today),
-    upcomingJobs: homeJobs.filter((job) => job.date > today),
+    todayJobs: visibleHomeJobs.filter((job) => job.date === today),
+    upcomingJobs: visibleHomeJobs.filter((job) => job.date > today),
   };
 }

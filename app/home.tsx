@@ -441,7 +441,7 @@ export default function HomeScreen() {
               onOpen={() => openJob(currentJob)}
             />
           ) : (
-            <EmptyState title="No active jobs left for today." />
+            <EmptyState title="No jobs found today." />
           )}
 
           <View style={styles.sectionHeader}>

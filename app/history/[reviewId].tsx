@@ -12,6 +12,7 @@ import {
 import { loadJobHistoryDetail } from "../../src/services/historyService";
 import { CompletedJobTeam } from "../../src/components/CompletedJobTeam";
 import { CompletedJobActivity } from "../../src/components/CompletedJobActivity";
+import { PropertyConditionCard } from "../../src/components/PropertyConditionCard";
 import { loadHistoryInspection } from "../../src/services/inspectionService";
 import { styles } from "../../src/styles/HistoryJobDetailsScreen.styles";
 import { colors } from "../../src/styles/zavverTheme";
@@ -392,6 +393,8 @@ function HistoryJobDetails({ reviewId }: { reviewId: string | undefined }) {
               <Text style={styles.totalValue}>{hoursLabel(detail.job.workingHours)}</Text>
             </View>
           </Card>
+
+          <PropertyConditionCard reviewId={detail.job.reviewId} />
 
           <CompletedJobTeam key={detail.job.reviewId} reviewId={detail.job.reviewId} />
 

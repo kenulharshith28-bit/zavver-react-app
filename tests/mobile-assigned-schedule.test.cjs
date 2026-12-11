@@ -35,7 +35,6 @@ test('Home and Jobs load the assigned schedule with the mobile token and keep th
 
   assert.deepEqual(home.todayJobs.map(job => [job.reviewId, job.status, job.projectRole]), [
     ['active-review', 'active', 'Supervisor'],
-    ['complete-review', 'completed', 'Supervisor'],
     ['incomplete-review', 'pending', 'Supervisor'],
   ]);
   assert.deepEqual(jobs.jobs.map(job => [job.reviewId, job.status]), [

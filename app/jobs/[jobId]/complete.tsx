@@ -1,7 +1,7 @@
 import { Ionicons } from "@expo/vector-icons";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useEffect, useMemo, useState } from "react";
-import { Modal, Pressable, Text, View } from "react-native";
+import { Alert, Modal, Pressable, Text, View } from "react-native";
 
 import {
   Card,
@@ -149,20 +149,37 @@ export default function CompleteJobScreen() {
     try {
       setActionLoading(true);
       setError("");
-      if (isProjectSupervisor) {
-        if (status === "Complete") {
-          const summary = await loadInspectionSummaries(reviewId);
-          setInspectionSnapshot(summary);
-          if (!summary.pre || !summary.post) {
-            throw new Error("Unable to verify the inspection photos. Please try again.");
-          }
-          if (!summary.pre.photoCount || !summary.post.photoCount) {
-            throw new Error(
-              "A completed job requires at least one pre-inspection photo and one post-inspection photo.",
-            );
-          }
+      const isSupervisorReview =
+        isProjectSupervisor ||
+        (data.review.cleanerId === null && data.review.supervisorId === data.staff.id);
+
+      if (isSupervisorReview) {
+        const summary = await loadInspectionSummaries(reviewId);
+        setInspectionSnapshot(summary);
+
+        if (!summary.pre || !summary.post) {
+          throw new Error("Unable to verify the inspection photos. Please try again.");
         }
 
+        const missingPre = summary.pre.photoCount < 1;
+        const missingPost = summary.post.photoCount < 1;
+
+        if (missingPre || missingPost) {
+          const message =
+            missingPre && missingPost
+              ? "Please upload pre-inspection images and post-inspection images before ending this job."
+              : missingPre
+                ? "Please upload pre-inspection images before ending this job."
+                : "Please upload post-inspection images before ending this job.";
+
+          setSecurityOpen(false);
+          setError(message);
+          Alert.alert("Inspection photos required", message);
+          return;
+        }
+      }
+
+      if (isSupervisorReview) {
         await finishTimesheet(reviewId, status);
       } else {
         await endTimesheet(reviewId);

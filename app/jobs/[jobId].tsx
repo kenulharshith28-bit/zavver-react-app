@@ -285,6 +285,7 @@ export default function JobDetailsScreen() {
         reviewId,
       );
     } catch (caught) {
+      setDetails(null);
       setError(caught instanceof Error ? caught.message : "Unable to load job.");
     } finally {
       setLoading(false);

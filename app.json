@@ -2,7 +2,7 @@
   "expo": {
     "name": "zavver-mobile-native",
     "slug": "zavver-mobile-native",
-    "version": "1.0.2",
+    "version": "1.0.3",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
     "scheme": "zavvermobilenative",
@@ -68,7 +68,8 @@
           "resizeMode": "contain"
         }
       ],
-      "expo-sharing"
+      "expo-sharing",
+      "expo-video"
     ],
     "experiments": {
       "reactCompiler": true

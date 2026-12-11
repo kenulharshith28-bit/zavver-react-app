@@ -159,6 +159,7 @@ function screenHarness(photoError = null) {
     '../../src/components/ZevversChrome': Object.fromEntries(['Card','ErrorState','LoadingState','ZevversScreen'].map(name => [name, name])),
     '../../src/components/CompletedJobTeam': {CompletedJobTeam: 'CompletedJobTeam'},
     '../../src/components/CompletedJobActivity': {CompletedJobActivity: 'CompletedJobActivity'},
+    '../../src/components/PropertyConditionCard': {PropertyConditionCard: 'PropertyConditionCard'},
     '../../src/styles/HistoryJobDetailsScreen.styles': {styles: {}},
     '../../src/styles/zavverTheme': {colors: {}},
     '../../src/services/historyService': {loadJobHistoryDetail: async () => ({
@@ -197,6 +198,12 @@ test('history initial pre/post loads and preview retries all use the historical 
   assert.deepEqual(h.calls[2], [review, 'pre']);
   cards[1].props.onRetry(); await settled();
   assert.deepEqual(h.calls[3], [review, 'post']);
+});
+
+test('completed timesheets open the property condition gallery under the saved review', async () => {
+  const h = screenHarness(); h.render(); await settled();
+  const card = nodes(h.render()).find(node => node.type === 'PropertyConditionCard');
+  assert.deepEqual(card?.props, {reviewId: review});
 });
 
 test('a failed history photo read with zero fallback count says unavailable, not no saved photos', async () => {

@@ -3,7 +3,7 @@ const test = require('node:test');
 const createLoader = require('./helpers/load-ts.cjs');
 
 function completionScreen(isProjectSupervisor, baseRole, options = {}) {
-  const calls = [], routes = [];
+  const calls = [], routes = [], alerts = [];
   const data = {
     isProjectSupervisor, projectRole: isProjectSupervisor ? 'Supervisor' : 'Cleaner',
     staff: { role: baseRole }, project: { code: 'JOB', title: 'Project', type: 'Cleaning' },
@@ -35,7 +35,7 @@ function completionScreen(isProjectSupervisor, baseRole, options = {}) {
       const position = index++;
       return [states[position], value => { states[position] = value; }];
     }},
-    'react-native': {Modal:'Modal', Pressable:'Pressable', Text:'Text', View:'View'},
+    'react-native': {Alert: {alert: (...args) => alerts.push(args)}, Modal:'Modal', Pressable:'Pressable', Text:'Text', View:'View'},
     '@expo/vector-icons': {Ionicons:'Icon'},
     'expo-router': {useLocalSearchParams: () => ({jobId:'project',occurrenceId:'occurrence',reviewId:'review'}),
       useRouter: () => ({replace: path => routes.push(path), back: () => {}})},
@@ -64,7 +64,7 @@ function completionScreen(isProjectSupervisor, baseRole, options = {}) {
     // The native press handler starts the async submit without returning it.
     await new Promise(resolve => setImmediate(resolve));
   }
-  return {calls,routes,render,confirm};
+  return {calls,routes,alerts,render,confirm};
 }
 
 test('a base Supervisor assigned as a cleaner gets only Confirm/Cancel and cannot submit a hidden status selection', async () => {
@@ -99,22 +99,29 @@ test('a base Cleaner assigned as project supervisor can select either completion
   }
 });
 
-test('supervisor completion verifies both photo counts and can still mark a job Incomplete', async () => {
+test('supervisor completion requires pre- and post-inspection photos for either outcome', async () => {
   const noPre = {pre: {photoCount: 0, remarks: ''}, post: {photoCount: 4, remarks: ''}};
-  for (const inspections of [noPre, {pre: {photoCount: 4, remarks: ''}, post: null}]) {
-    const h = completionScreen(true, 'Cleaner', {inspections});
-    const complete = h.render().nodes.find(node => node.props?.children?.props?.children === 'Complete');
-    assert.ok(complete);
-    complete.props.onPress();
+  const message = 'Please upload pre-inspection images before ending this job.';
+  for (const status of ['Complete', 'Incomplete']) {
+    const h = completionScreen(true, 'Cleaner', {inspections: noPre});
+    const option = h.render().nodes.find(node => node.props?.children?.props?.children === status);
+    assert.ok(option);
+    option.props.onPress();
     await h.confirm();
     assert.deepEqual(h.calls, []);
     assert.deepEqual(h.routes, []);
-    assert.match(h.render().nodes.find(node => node.type === 'ErrorState').props.message,
-      /at least one pre-inspection photo|Unable to verify the inspection photos/);
+    assert.deepEqual(h.alerts, [['Inspection photos required', message]]);
+    assert.equal(h.render().nodes.find(node => node.type === 'ErrorState').props.message, message);
   }
-  const complete = completionScreen(true, 'Cleaner', {inspections: noPre});
-  await complete.confirm();
-  assert.deepEqual(complete.calls, [['finish', 'review', 'Incomplete']]);
+
+  const unavailable = completionScreen(true, 'Cleaner', {
+    inspections: {pre: {photoCount: 4, remarks: ''}, post: null},
+  });
+  await unavailable.confirm();
+  assert.deepEqual(unavailable.calls, []);
+  assert.deepEqual(unavailable.routes, []);
+  assert.match(unavailable.render().nodes.find(node => node.type === 'ErrorState').props.message,
+    /Unable to verify the inspection photos/);
 });
 
 test('inspection summaries count uploaded photos and mark unavailable responses separately', async () => {

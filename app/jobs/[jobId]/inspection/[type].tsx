@@ -10,6 +10,7 @@ import {
   LoadingState,
   ZevversScreen,
 } from "../../../../src/components/ZevversChrome";
+import { MediaGalleryModal } from "../../../../src/components/MediaGalleryModal";
 import {
   deleteInspectionPhoto,
   loadInspection,
@@ -45,6 +46,7 @@ export default function InspectionScreen() {
   const [saving, setSaving] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState("");
+  const [galleryIndex, setGalleryIndex] = useState<number | null>(null);
 
   const title = inspectionType === "post" ? "Post-Inspection" : "Pre-Inspection";
   const subtitle = inspectionType === "post"
@@ -369,13 +371,19 @@ export default function InspectionScreen() {
                   <Text style={styles.addText}>Add Photo</Text>
                 </Pressable>
               ) : null}
-              {existingPhotos.map((photo) => (
-                <View key={photo.id} style={styles.photoTile}>
+              {existingPhotos.map((photo, index) => (
+                <Pressable
+                  key={photo.id}
+                  accessibilityLabel={`Open inspection photo ${index + 1}`}
+                  accessibilityRole="button"
+                  onPress={() => setGalleryIndex(index)}
+                  style={styles.photoTile}
+                >
                   <Image source={{ uri: photo.url }} style={styles.photo} />
                   <Pressable
                     accessibilityRole="button"
                     disabled={saving || uploading}
-                    onPress={() => removePhoto(photo.id)}
+                    onPress={(event) => { event.stopPropagation(); removePhoto(photo.id); }}
                     style={styles.deletePhoto}
                   >
                     <Ionicons color={colors.surface} name="close" size={13} />
@@ -383,7 +391,7 @@ export default function InspectionScreen() {
                   <Text numberOfLines={1} style={styles.photoName}>
                     {photo.originalFileName ?? "Inspection photo"}
                   </Text>
-                </View>
+                </Pressable>
               ))}
             </View>
             <View style={styles.photoActions}>
@@ -447,6 +455,19 @@ export default function InspectionScreen() {
           <Text style={styles.saveText}>{saving ? "SAVING..." : uploading ? "UPLOADING..." : "SAVE"}</Text>
         </Pressable>
       </Card>
+
+      <MediaGalleryModal
+        index={galleryIndex}
+        items={existingPhotos.map((photo, index) => ({
+          id: photo.id,
+          mediaType: "photo" as const,
+          uri: photo.url,
+          title: photo.originalFileName ?? `Inspection photo ${index + 1}`,
+        }))}
+        onClose={() => setGalleryIndex(null)}
+        onIndexChange={setGalleryIndex}
+        title={`${title} Photos`}
+      />
     </ZevversScreen>
   );
 }
